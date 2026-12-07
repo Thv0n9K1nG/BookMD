@@ -1329,6 +1329,57 @@ body {
   background: var(--bg-hover);
 }
 
+.search-collapse-all-btn {
+  border: 1px solid var(--border-primary);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.search-collapse-all-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.search-file-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: transform var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+}
+
+.search-file-collapse-btn.expanded svg {
+  transform: rotate(90deg);
+}
+
+.search-file-collapse-btn svg {
+  transition: transform var(--transition-fast);
+}
+
+.search-file-collapse-btn:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.search-file-card.collapsed .search-file-header {
+  border-bottom: none;
+}
+
 .search-file-info {
   display: flex;
   align-items: center;
@@ -1451,6 +1502,200 @@ body {
   letter-spacing: 3px;
   opacity: 0.5;
   user-select: none;
+}
+
+/* ─── In-File Find & Replace Floating Bar ────────────────────── */
+
+.find-replace-bar {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  max-width: calc(100% - 36px);
+}
+
+.find-replace-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.find-replace-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.find-replace-toggle-btn svg {
+  transition: transform var(--transition-fast);
+}
+
+.find-replace-toggle-btn.expanded svg {
+  transform: rotate(90deg);
+}
+
+.find-replace-toggle-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.find-replace-row-spacer {
+  width: 22px;
+  flex-shrink: 0;
+}
+
+.find-replace-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-sm);
+  padding: 2px 5px;
+  min-width: 220px;
+}
+
+.find-replace-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+
+.find-replace-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+  width: 185px;
+  min-width: 120px;
+  padding: 2px 3px;
+}
+
+.find-replace-flags {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.find-replace-flags .search-option-btn {
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+.find-replace-count {
+  min-width: 52px;
+  text-align: center;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.find-replace-count.is-empty {
+  color: var(--text-tertiary);
+}
+
+.find-replace-count.is-error {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.find-replace-nav,
+.find-replace-replace-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.find-replace-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.find-replace-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--border-primary);
+}
+
+.find-replace-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.find-replace-action-btn {
+  border: 1px solid var(--border-primary);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.find-replace-action-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+
+.find-replace-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Preview Mode DOM Search Highlight Marks */
+.preview-pane mark.preview-find-match {
+  background: rgba(234, 179, 8, 0.32);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.preview-pane mark.preview-find-match.active {
+  background: rgba(249, 115, 22, 0.5);
+  outline: 1.5px solid #f97316;
+  border-radius: 2px;
+}
+
+[data-theme='light'] .preview-pane mark.preview-find-match {
+  background: rgba(250, 204, 21, 0.45);
+}
+
+[data-theme='light'] .preview-pane mark.preview-find-match.active {
+  background: rgba(249, 115, 22, 0.38);
+  outline: 1.5px solid #ea580c;
 }
 
 /* ─── Context Menu ───────────────────────────────────────────── */
@@ -2337,6 +2582,7 @@ body {
   .editor-pane,
   .prompt-modal-overlay,
   .search-modal-overlay,
+  .find-replace-bar,
   .settings-overlay,
   .command-palette-overlay,
   .context-menu,

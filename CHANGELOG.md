@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-07
+
+### Added & Improved
+- **Custom In-File Find & Replace (`Ctrl+F` / `Ctrl+H`) (`src/components/Search/FindReplaceBar.tsx`, `src/utils/inFileSearch.ts`, `src/components/Editor/Editor.tsx`, `src/components/Preview/Preview.tsx`)**:
+  - Replaced WebView2's built-in find bar with BookMD's custom floating Find & Replace toolbar docked inside `.editor-area`.
+  - Supports **Match Case (`Aa`)**, **Whole Word (`\b` with ASCII & Unicode boundaries)**, **Regular Expressions (`.*`)**, live match indexing (`i / N`), match stepping via `▲`/`▼`, `Enter`/`Shift+Enter`, `ArrowUp`/`ArrowDown` in the find input, `F3`/`Shift+F3`, and **Replace** / **Replace All** (`@codemirror/search`) in Editor and Split modes.
+  - Highlights and navigates matches across all view modes (**Editor**, **Split**, and **Preview** via safe `<mark class="preview-find-match">` wrapping synced cleanly around `morphdom`).
+  - Registered `findInFile` (`Ctrl+F`) and `replaceInFile` (`Ctrl+H`) in Keybindings Settings, Command Palette, and bilingual VI/EN localization.
+- **Native WebView2 Browser Accelerator & DevTools Suppression (`src-tauri/src/lib.rs`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`)**:
+  - Configured `SetAreBrowserAcceleratorKeysEnabled(false)` via WebView2 `ICoreWebView2Settings3` in Tauri `.setup()` and set `"devtools": false` in `tauri.conf.json` to block WebView2's built-in `Ctrl+F`, `F3`, `F5`/`Ctrl+R`, `Ctrl+P`, and `F12` accelerators while preserving standard editing shortcuts.
+- **Workspace Search Collapse/Expand & Seamless In-File Handoff (`src/components/Search/SearchModal.tsx`, `src/App.tsx`)**:
+  - Added per-file **Expand/Collapse** chevron buttons (`.search-file-collapse-btn`) and a **Collapse All / Expand All** control in the Workspace Search modal (`Ctrl+Shift+F`).
+  - Preserved the previous search keyword, options, and results across modal reopen (cleared only on workspace switch) and auto-selected (`input.select()`) the prior query on reopen for instant overwrite or repeat navigation.
+  - Clicking any Workspace Search match redirects to the target file/line and hands off `{ query, caseSensitive, wholeWord, isRegex, anchorLine, anchorColumn }` directly into the custom In-File Find bar (`Ctrl+F`) anchored on the clicked match.
+- **Automated Tests (`test/inFileSearch.test.ts`, `test/keybindings.test.ts`)**:
+  - Added unit tests for regex/whole-word compilation (including Vietnamese Unicode boundaries), document line/column matching, Workspace Search anchor handoff selection, and Preview DOM highlight wrap/unwrap lifecycle.
+
 ## [0.2.4] - 2026-12-07
 
 ### Fixed

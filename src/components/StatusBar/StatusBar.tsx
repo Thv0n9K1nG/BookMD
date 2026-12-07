@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from '../../i18n';
 
-export const APP_VERSION = 'v0.2.4';
+export const APP_VERSION = 'v0.3.0';
 
 interface StatusBarProps {
   activeFile?: string;

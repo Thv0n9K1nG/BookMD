@@ -85,9 +85,31 @@ export type KeybindingAction =
   | 'toggleSidebar'
   | 'toggleToc'
   | 'searchWorkspace'
+  | 'findInFile'
+  | 'replaceInFile'
   | 'commandPalette'
   | 'toggleViewMode'
   | 'exportPdf';
+
+export interface InFileSearchState {
+  isOpen: boolean;
+  showReplace: boolean;
+  query: string;
+  replaceText: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  isRegex: boolean;
+  anchorLine?: number;
+  anchorColumn?: number;
+  requestKey: number;
+  fromWorkspaceHandoff?: boolean;
+}
+
+export interface InFileSearchMatchInfo {
+  total: number;
+  currentIndex: number;
+  invalidRegex?: boolean;
+}
 
 export interface KeybindingDef {
   id: KeybindingAction;

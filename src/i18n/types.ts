@@ -147,6 +147,10 @@ export interface TranslationSchema {
     openFileTooltip: string;
     matchCount: string;
     jumpToLineTooltip: string;
+    collapseFile: string;
+    expandFile: string;
+    collapseAll: string;
+    expandAll: string;
   };
   commandPalette: {
     placeholder: string;
@@ -156,6 +160,8 @@ export interface TranslationSchema {
     newNote: string;
     newFolder: string;
     search: string;
+    findInFile: string;
+    replaceInFile: string;
     exportPdf: string;
     backup: string;
     consolidateImages: string;
@@ -245,6 +251,8 @@ export interface TranslationSchema {
     toggleSidebar: KeybindingTranslation;
     toggleToc: KeybindingTranslation;
     searchWorkspace: KeybindingTranslation;
+    findInFile: KeybindingTranslation;
+    replaceInFile: KeybindingTranslation;
     commandPalette: KeybindingTranslation;
     toggleViewMode: KeybindingTranslation;
     exportPdf: KeybindingTranslation;
@@ -503,5 +511,20 @@ export interface TranslationSchema {
     resetBtn: string;
     exportBtn: string;
     exportingBtn: string;
+  };
+  findReplace: {
+    ariaLabel: string;
+    toggleReplace: string;
+    findPlaceholder: string;
+    replacePlaceholder: string;
+    emptyCount: string;
+    invalidRegex: string;
+    noResults: string;
+    previousMatch: string;
+    nextMatch: string;
+    replaceOne: string;
+    replaceAll: string;
+    replaceBtn: string;
+    replaceAllBtn: string;
   };
 }

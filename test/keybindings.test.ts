@@ -107,6 +107,9 @@ describe('keybindings utility', () => {
     expect(getKeybinding('formatItalic')).toBe('Ctrl+Shift+I');
     expect(getKeybinding('formatInlineCode')).toBe('Ctrl+`');
     expect(getKeybinding('saveFile')).toBe('Ctrl+S');
+    expect(getKeybinding('searchWorkspace')).toBe('Ctrl+Shift+F');
+    expect(getKeybinding('findInFile')).toBe('Ctrl+F');
+    expect(getKeybinding('replaceInFile')).toBe('Ctrl+H');
     expect(getKeybinding('toggleSidebar')).toBe('Ctrl+Shift+B');
 
     // Custom map override

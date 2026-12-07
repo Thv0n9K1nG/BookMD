@@ -142,6 +142,10 @@ export const en: TranslationSchema = {
     openFileTooltip: 'Open this file',
     matchCount: '{count} matches',
     jumpToLineTooltip: 'Jump to line {line} in {file}',
+    collapseFile: 'Collapse matches for this file',
+    expandFile: 'Expand matches for this file',
+    collapseAll: 'Collapse all',
+    expandAll: 'Expand all',
   },
   commandPalette: {
     placeholder: 'Type a command or action...',
@@ -151,6 +155,8 @@ export const en: TranslationSchema = {
     newNote: 'Create new note',
     newFolder: 'Create new folder',
     search: 'Search workspace',
+    findInFile: 'Find in active document',
+    replaceInFile: 'Find and replace in active document',
     exportPdf: 'Export document to printable PDF',
     backup: 'Backup Data (Workspace/Folder/File)',
     consolidateImages: 'Consolidate & Normalize document images',
@@ -296,6 +302,14 @@ export const en: TranslationSchema = {
     searchWorkspace: {
       name: 'Search Entire Workspace',
       description: 'Open full-text search across all workspace files',
+    },
+    findInFile: {
+      name: 'Find in Active Document',
+      description: 'Open the custom in-file search bar for the current note',
+    },
+    replaceInFile: {
+      name: 'Find & Replace in Document',
+      description: 'Search and replace text occurrences in the active editor',
     },
     commandPalette: {
       name: 'Command Palette',
@@ -564,5 +578,20 @@ export const en: TranslationSchema = {
     resetBtn: 'Reset Defaults',
     exportBtn: 'Export PDF',
     exportingBtn: 'Preparing...',
+  },
+  findReplace: {
+    ariaLabel: 'Find and Replace in Document',
+    toggleReplace: 'Toggle Replace',
+    findPlaceholder: 'Find in document... (↑/↓ or Enter to step)',
+    replacePlaceholder: 'Replace with... (Enter = 1, Alt+Enter = All)',
+    emptyCount: '0 / 0',
+    invalidRegex: 'Invalid regex',
+    noResults: '0 / 0',
+    previousMatch: 'Previous match (Shift+Enter / ↑ / Shift+F3)',
+    nextMatch: 'Next match (Enter / ↓ / F3)',
+    replaceOne: 'Replace current match (Enter)',
+    replaceAll: 'Replace all matches (Alt+Enter)',
+    replaceBtn: 'Replace',
+    replaceAllBtn: 'All',
   },
 };

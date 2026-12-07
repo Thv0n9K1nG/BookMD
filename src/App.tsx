@@ -11,6 +11,8 @@ import {
   Settings,
   ContextMenuState,
   ToastMessage,
+  InFileSearchState,
+  InFileSearchMatchInfo,
 } from './types';
 import {
   openWorkspace,
@@ -38,9 +40,10 @@ import { renameFileSessionState } from './utils/editorSession';
 import { Header } from './components/Header/Header';
 import { FileTree } from './components/Sidebar/FileTree';
 import { TabBar } from './components/Tabs/TabBar';
-import { Editor } from './components/Editor/Editor';
+import { Editor, EditorSearchActions } from './components/Editor/Editor';
 import { Preview } from './components/Preview/Preview';
-import { SearchModal } from './components/Search/SearchModal';
+import { SearchModal, SearchNavigateContext } from './components/Search/SearchModal';
+import { FindReplaceBar } from './components/Search/FindReplaceBar';
 import { CommandPalette, CommandItem } from './components/CommandPalette/CommandPalette';
 import { ContextMenu } from './components/ContextMenu/ContextMenu';
 import { SettingsModal } from './components/Settings/SettingsModal';
@@ -167,8 +170,110 @@ export const App: React.FC = () => {
   const activePathRef = useRef<string | null>(activePath);
   activePathRef.current = activePath;
 
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  viewModeRef.current = viewMode;
+
   const editorColumnRef = useRef<HTMLDivElement>(null);
   const lastEditorColWidthRef = useRef<number>(0);
+
+  // Custom In-File Find & Replace state (replaces WebView Ctrl+F and receives Workspace Search handoff)
+  const [inFileSearch, setInFileSearch] = useState<InFileSearchState>({
+    isOpen: false,
+    showReplace: false,
+    query: '',
+    replaceText: '',
+    caseSensitive: false,
+    wholeWord: false,
+    isRegex: false,
+    requestKey: 0,
+  });
+  const inFileSearchRef = useRef(inFileSearch);
+  inFileSearchRef.current = inFileSearch;
+
+  const [inFileMatchInfo, setInFileMatchInfo] = useState<InFileSearchMatchInfo>({
+    total: 0,
+    currentIndex: -1,
+  });
+  const [previewSearchNavCmd, setPreviewSearchNavCmd] = useState<{
+    direction: 'next' | 'prev';
+    seq: number;
+  }>({ direction: 'next', seq: 0 });
+  const editorSearchActionsRef = useRef<EditorSearchActions | null>(null);
+
+  const updateInFileMatchInfo = useCallback((next: InFileSearchMatchInfo) => {
+    setInFileMatchInfo((prev) =>
+      prev.total === next.total &&
+      prev.currentIndex === next.currentIndex &&
+      Boolean(prev.invalidRegex) === Boolean(next.invalidRegex)
+        ? prev
+        : next
+    );
+  }, []);
+
+  const openInFileSearch = useCallback((showReplace: boolean) => {
+    if (!activePathRef.current) {
+      setIsSearchOpen(true);
+      return;
+    }
+
+    let selected = '';
+    if (viewModeRef.current !== 'preview') {
+      selected = editorSearchActionsRef.current?.getSelectedSingleLineText() || '';
+    } else if (typeof window !== 'undefined') {
+      const selText = window.getSelection()?.toString() || '';
+      if (selText && !selText.includes('\n') && selText.length <= 200) {
+        selected = selText;
+      }
+    }
+
+    setInFileSearch((prev) => ({
+      ...prev,
+      isOpen: true,
+      showReplace: showReplace && viewModeRef.current !== 'preview',
+      query: selected || prev.query,
+      fromWorkspaceHandoff: false,
+      anchorLine: undefined,
+      anchorColumn: undefined,
+      requestKey: prev.requestKey + 1,
+    }));
+  }, []);
+
+  const handleInFileFindNext = useCallback(() => {
+    if (viewModeRef.current === 'preview') {
+      setPreviewSearchNavCmd((prev) => ({ direction: 'next', seq: prev.seq + 1 }));
+    } else {
+      editorSearchActionsRef.current?.findNext();
+    }
+  }, []);
+
+  const handleInFileFindPrev = useCallback(() => {
+    if (viewModeRef.current === 'preview') {
+      setPreviewSearchNavCmd((prev) => ({ direction: 'prev', seq: prev.seq + 1 }));
+    } else {
+      editorSearchActionsRef.current?.findPrevious();
+    }
+  }, []);
+
+  const handleInFileReplaceNext = useCallback(() => {
+    editorSearchActionsRef.current?.replaceNext();
+  }, []);
+
+  const handleInFileReplaceAll = useCallback(() => {
+    editorSearchActionsRef.current?.replaceAll();
+  }, []);
+
+  const handleCloseInFileSearch = useCallback(() => {
+    setInFileSearch((prev) => ({
+      ...prev,
+      isOpen: false,
+      fromWorkspaceHandoff: false,
+      anchorLine: undefined,
+      anchorColumn: undefined,
+    }));
+    if (viewModeRef.current !== 'preview') {
+      editorSearchActionsRef.current?.focus();
+    }
+  }, []);
 
   const handleChangeViewMode = useCallback(
     (nextMode: ViewMode) => {
@@ -235,6 +340,13 @@ export const App: React.FC = () => {
     setActivePath(null);
     setTargetLine(undefined);
     setCursorPos({ line: 1, col: 1 });
+    setInFileSearch((prev) => ({
+      ...prev,
+      isOpen: false,
+      fromWorkspaceHandoff: false,
+      anchorLine: undefined,
+      anchorColumn: undefined,
+    }));
     clearImageWidthCache();
   }, []);
 
@@ -658,6 +770,11 @@ export const App: React.FC = () => {
       setTargetLine(undefined);
       activePathRef.current = path;
       setActivePath(path);
+      setInFileSearch((prev) =>
+        prev.fromWorkspaceHandoff
+          ? { ...prev, fromWorkspaceHandoff: false, anchorLine: undefined, anchorColumn: undefined }
+          : prev
+      );
     },
     [settings.autoSave, activePath, tabs]
   );
@@ -985,6 +1102,19 @@ export const App: React.FC = () => {
       } else if (matchKeybinding(e, getKeybinding('searchWorkspace', kb))) {
         e.preventDefault();
         setIsSearchOpen((prev) => !prev);
+      } else if (matchKeybinding(e, getKeybinding('findInFile', kb))) {
+        e.preventDefault();
+        openInFileSearch(false);
+      } else if (matchKeybinding(e, getKeybinding('replaceInFile', kb))) {
+        e.preventDefault();
+        openInFileSearch(true);
+      } else if (e.key === 'F3' && inFileSearchRef.current.isOpen) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleInFileFindPrev();
+        } else {
+          handleInFileFindNext();
+        }
       } else if (matchKeybinding(e, getKeybinding('toggleSidebar', kb))) {
         e.preventDefault();
         setIsSidebarCollapsed((prev) => !prev);
@@ -1009,7 +1139,15 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleSaveActiveFile, handleSelectAndOpenFile, handleOpenWorkspace, handleExportPdf]);
+  }, [
+    handleSaveActiveFile,
+    handleSelectAndOpenFile,
+    handleOpenWorkspace,
+    handleExportPdf,
+    openInFileSearch,
+    handleInFileFindNext,
+    handleInFileFindPrev,
+  ]);
 
   // Context Menu Handler
   const handleContextMenu = (e: React.MouseEvent, entry?: FileEntry, folderPath?: string) => {
@@ -1053,6 +1191,18 @@ export const App: React.FC = () => {
         title: t('commandPalette.search'),
         shortcut: getKeybinding('searchWorkspace', kb),
         action: () => setIsSearchOpen(true),
+      },
+      {
+        id: 'find-in-file',
+        title: t('commandPalette.findInFile'),
+        shortcut: getKeybinding('findInFile', kb),
+        action: () => openInFileSearch(false),
+      },
+      {
+        id: 'replace-in-file',
+        title: t('commandPalette.replaceInFile'),
+        shortcut: getKeybinding('replaceInFile', kb),
+        action: () => openInFileSearch(true),
       },
       {
         id: 'export-pdf',
@@ -1108,6 +1258,7 @@ export const App: React.FC = () => {
     handleOpenWorkspace,
     handleCreateNew,
     handleExportPdf,
+    openInFileSearch,
     activePath,
     addToast,
     settings.keybindings,
@@ -1301,6 +1452,18 @@ export const App: React.FC = () => {
 
           {activeTab ? (
             <div className="editor-area">
+              <FindReplaceBar
+                state={inFileSearch}
+                matchInfo={inFileMatchInfo}
+                canReplace={viewMode !== 'preview'}
+                onUpdate={(patch) => setInFileSearch((prev) => ({ ...prev, ...patch }))}
+                onFindNext={handleInFileFindNext}
+                onFindPrev={handleInFileFindPrev}
+                onReplaceNext={handleInFileReplaceNext}
+                onReplaceAll={handleInFileReplaceAll}
+                onClose={handleCloseInFileSearch}
+              />
+
               <div
                 ref={editorColumnRef}
                 className={`editor-column${viewMode === 'editor' || viewMode === 'split' ? '' : ' pane-hidden'}`}
@@ -1327,6 +1490,7 @@ export const App: React.FC = () => {
                       viewMode={viewMode}
                       isActiveTab={isCurrentTab}
                       isVisible={isCurrentTab && (viewMode === 'editor' || viewMode === 'split')}
+                      inFileSearch={isCurrentTab ? inFileSearch : undefined}
                       onChange={(newVal) => handleContentChange(newVal, tab.relativePath)}
                       onSave={handleSaveActiveFile}
                       onCursorChange={(line, col) => {
@@ -1336,6 +1500,10 @@ export const App: React.FC = () => {
                       }}
                       onToast={addToast}
                       onImagePasted={handleImagePasted}
+                      onInFileSearchMatchInfo={updateInFileMatchInfo}
+                      onRegisterSearchActions={(actions) => {
+                        editorSearchActionsRef.current = actions;
+                      }}
                     />
                   );
                 })}
@@ -1351,6 +1519,9 @@ export const App: React.FC = () => {
                 viewMode={viewMode}
                 isVisible={viewMode === 'preview' || viewMode === 'split'}
                 theme={settings.theme}
+                inFileSearch={inFileSearch}
+                previewSearchNavCommand={previewSearchNavCmd}
+                onPreviewSearchMatchInfo={updateInFileMatchInfo}
                 onNavigateToFile={handleNavigateToFile}
                 onToast={addToast}
               />
@@ -1388,9 +1559,25 @@ export const App: React.FC = () => {
 
       <SearchModal
         isOpen={isSearchOpen}
+        workspacePath={workspace?.path}
         onClose={() => setIsSearchOpen(false)}
-        onNavigate={(file, line) => {
+        onNavigate={(file, line, searchContext?: SearchNavigateContext) => {
           handleOpenFile({ name: file.split(/[\/\\]/).pop() || file, relativePath: file, kind: 'file' }, line);
+          if (searchContext && searchContext.query.trim()) {
+            setInFileSearch((prev) => ({
+              ...prev,
+              isOpen: true,
+              showReplace: false,
+              query: searchContext.query,
+              caseSensitive: searchContext.caseSensitive,
+              wholeWord: searchContext.wholeWord,
+              isRegex: searchContext.isRegex,
+              anchorLine: line,
+              anchorColumn: searchContext.column,
+              fromWorkspaceHandoff: true,
+              requestKey: prev.requestKey + 1,
+            }));
+          }
         }}
       />
 

@@ -4,6 +4,15 @@ import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightAc
 import { defaultKeymap, history, historyKeymap, indentMore, indentLess } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import {
+  search,
+  SearchQuery,
+  setSearchQuery,
+  findNext,
+  findPrevious,
+  replaceNext,
+  replaceAll,
+} from '@codemirror/search';
 import { saveImage } from '../../services/ipc';
 import {
   buildImageHtmlTag,
@@ -12,7 +21,14 @@ import {
   getCachedImageWidth,
   getImageNaturalWidth,
 } from '../../utils/imagePath';
-import { Theme, Settings, KeybindingAction, ViewMode } from '../../types';
+import {
+  Theme,
+  Settings,
+  KeybindingAction,
+  ViewMode,
+  InFileSearchState,
+  InFileSearchMatchInfo,
+} from '../../types';
 import {
   getKeybinding,
   matchKeybinding,
@@ -29,7 +45,22 @@ import {
   saveEditorSessionState,
   clampSelectionToDoc,
 } from '../../utils/editorSession';
+import {
+  findDocumentMatches,
+  findMatchIndexBySelection,
+  selectAnchorMatchIndex,
+  InFileMatch,
+} from '../../utils/inFileSearch';
 import { useTranslation } from '../../i18n';
+
+export interface EditorSearchActions {
+  findNext: () => void;
+  findPrevious: () => void;
+  replaceNext: () => void;
+  replaceAll: () => void;
+  getSelectedSingleLineText: () => string;
+  focus: () => void;
+}
 
 interface EditorProps {
   content: string;
@@ -42,11 +73,14 @@ interface EditorProps {
   viewMode?: ViewMode;
   isActiveTab?: boolean;
   isVisible?: boolean;
+  inFileSearch?: InFileSearchState;
   onChange: (value: string) => void;
   onSave: () => void;
   onCursorChange?: (line: number, col: number) => void;
   onToast?: (msg: string, type?: 'info' | 'success' | 'error') => void;
   onImagePasted?: (imageRelativePath: string) => void;
+  onInFileSearchMatchInfo?: (info: InFileSearchMatchInfo) => void;
+  onRegisterSearchActions?: (actions: EditorSearchActions | null) => void;
 }
 
 export const Editor: React.FC<EditorProps> = ({
@@ -60,11 +94,14 @@ export const Editor: React.FC<EditorProps> = ({
   viewMode,
   isActiveTab = true,
   isVisible = true,
+  inFileSearch,
   onChange,
   onSave,
   onCursorChange,
   onToast,
   onImagePasted,
+  onInFileSearchMatchInfo,
+  onRegisterSearchActions,
 }) => {
   const { t } = useTranslation();
   const tRef = useRef(t);
@@ -108,6 +145,39 @@ export const Editor: React.FC<EditorProps> = ({
   const onImagePastedRef = useRef(onImagePasted);
   onImagePastedRef.current = onImagePasted;
 
+  const inFileSearchRef = useRef(inFileSearch);
+  inFileSearchRef.current = inFileSearch;
+
+  const onInFileSearchMatchInfoRef = useRef(onInFileSearchMatchInfo);
+  onInFileSearchMatchInfoRef.current = onInFileSearchMatchInfo;
+
+  const onRegisterSearchActionsRef = useRef(onRegisterSearchActions);
+  onRegisterSearchActionsRef.current = onRegisterSearchActions;
+
+  const prevSearchCriteriaKeyRef = useRef<string>('');
+
+  const computeAndPublishMatchInfo = (view: EditorView, searchState: InFileSearchState | undefined) => {
+    if (!isActiveTabRef.current) return { matches: [] as InFileMatch[], invalidRegex: false };
+    if (!searchState || !searchState.isOpen || !searchState.query) {
+      onInFileSearchMatchInfoRef.current?.({ total: 0, currentIndex: -1, invalidRegex: false });
+      return { matches: [] as InFileMatch[], invalidRegex: false };
+    }
+    const docText = view.state.doc.toString();
+    const { matches, invalidRegex } = findDocumentMatches(docText, searchState.query, {
+      caseSensitive: searchState.caseSensitive,
+      wholeWord: searchState.wholeWord,
+      isRegex: searchState.isRegex,
+    });
+    const sel = view.state.selection.main;
+    const currentIndex = findMatchIndexBySelection(matches, sel.from, sel.to);
+    onInFileSearchMatchInfoRef.current?.({
+      total: matches.length,
+      currentIndex,
+      invalidRegex,
+    });
+    return { matches, invalidRegex };
+  };
+
   // CodeMirror Compartments for dynamic reconfiguration of theme, line numbers, word wrap
   const themeCompartment = useRef(new Compartment());
   const lineNumbersCompartment = useRef(new Compartment());
@@ -150,6 +220,15 @@ export const Editor: React.FC<EditorProps> = ({
       },
       '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
         backgroundColor: isDark ? 'rgba(99, 102, 241, 0.25) !important' : 'rgba(99, 102, 241, 0.2) !important',
+      },
+      '.cm-searchMatch': {
+        backgroundColor: isDark ? 'rgba(234, 179, 8, 0.28)' : 'rgba(234, 179, 8, 0.34)',
+        borderRadius: '2px',
+      },
+      '.cm-searchMatch.cm-searchMatch-selected': {
+        backgroundColor: isDark ? 'rgba(249, 115, 22, 0.5)' : 'rgba(249, 115, 22, 0.42)',
+        outline: isDark ? '1.5px solid #fb923c' : '1.5px solid #ea580c',
+        borderRadius: '2px',
       },
     });
   };
@@ -397,6 +476,7 @@ export const Editor: React.FC<EditorProps> = ({
         highlightActiveLineGutter(),
         highlightActiveLine(),
         history(),
+        search(),
         markdown(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         themeCompartment.current.of(getThemeExtension(theme, settings.fontSize)),
@@ -521,6 +601,9 @@ export const Editor: React.FC<EditorProps> = ({
                 : savedScrollTopRef.current,
               topVisiblePos: topPos,
             });
+            if (isActiveTabRef.current && inFileSearchRef.current?.isOpen) {
+              computeAndPublishMatchInfo(update.view, inFileSearchRef.current);
+            }
           }
         }),
       ],
@@ -627,7 +710,7 @@ export const Editor: React.FC<EditorProps> = ({
 
     if (!needsScrollRestore) {
       // Live tab switch in the same layout: scrollDOM already holds the exact measured pixel position!
-      if (!wasVisible) {
+      if (!wasVisible && !inFileSearchRef.current?.isOpen && !document.activeElement?.closest('.find-replace-bar')) {
         view.contentDOM.focus({ preventScroll: true });
       }
       return;
@@ -670,7 +753,7 @@ export const Editor: React.FC<EditorProps> = ({
           }
         }
 
-        if (!wasVisible) {
+        if (!wasVisible && !inFileSearchRef.current?.isOpen && !document.activeElement?.closest('.find-replace-bar')) {
           view.contentDOM.focus({ preventScroll: true });
         }
         isRestoringScrollRef.current = false;
@@ -721,6 +804,17 @@ export const Editor: React.FC<EditorProps> = ({
   useEffect(() => {
     if (targetLine && targetLine > 0 && viewRef.current) {
       const view = viewRef.current;
+      const searchActive = Boolean(
+        inFileSearchRef.current?.isOpen &&
+          inFileSearchRef.current?.fromWorkspaceHandoff &&
+          inFileSearchRef.current?.query
+      );
+
+      // When handing off from Workspace Search to In-File Search, let match selection own cursor placement
+      if (searchActive) {
+        return;
+      }
+
       const totalLines = view.state.doc.lines;
       const validLine = Math.min(Math.max(1, targetLine), totalLines);
       const line = view.state.doc.line(validLine);
@@ -728,7 +822,7 @@ export const Editor: React.FC<EditorProps> = ({
         selection: { anchor: line.from },
         effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
       });
-      if (isVisibleRef.current) {
+      if (isVisibleRef.current && !inFileSearchRef.current?.isOpen && !document.activeElement?.closest('.find-replace-bar')) {
         view.focus();
       }
       requestAnimationFrame(() => {
@@ -745,6 +839,168 @@ export const Editor: React.FC<EditorProps> = ({
       });
     }
   }, [targetLine, targetLineKey, relativePath, workspacePath]);
+
+  // Synchronize Custom In-File Search state into CodeMirror without opening CM's default panel
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !isActiveTab) return;
+
+    const searchState = inFileSearch;
+    if (!searchState || !searchState.isOpen || !searchState.query) {
+      prevSearchCriteriaKeyRef.current = '';
+      view.dispatch({
+        effects: setSearchQuery.of(new SearchQuery({ search: '', literal: true })),
+      });
+      computeAndPublishMatchInfo(view, searchState);
+      return;
+    }
+
+    const { matches, invalidRegex } = findDocumentMatches(
+      view.state.doc.toString(),
+      searchState.query,
+      {
+        caseSensitive: searchState.caseSensitive,
+        wholeWord: searchState.wholeWord,
+        isRegex: searchState.isRegex,
+      }
+    );
+
+    const cmQuery = invalidRegex
+      ? new SearchQuery({ search: '', literal: true })
+      : new SearchQuery({
+          search: searchState.query,
+          replace: searchState.replaceText,
+          caseSensitive: searchState.caseSensitive,
+          wholeWord: searchState.wholeWord,
+          regexp: searchState.isRegex,
+          literal: true,
+        });
+
+    const criteriaKey = [
+      searchState.isOpen,
+      searchState.query,
+      searchState.caseSensitive,
+      searchState.wholeWord,
+      searchState.isRegex,
+      searchState.requestKey,
+      relativePath,
+      workspacePath || '',
+    ].join('::');
+
+    const criteriaChanged = prevSearchCriteriaKeyRef.current !== criteriaKey;
+    prevSearchCriteriaKeyRef.current = criteriaKey;
+
+    if (criteriaChanged && matches.length > 0) {
+      let targetIdx = 0;
+      if (searchState.fromWorkspaceHandoff && searchState.anchorLine) {
+        targetIdx = selectAnchorMatchIndex(
+          matches,
+          searchState.anchorLine,
+          searchState.anchorColumn
+        );
+      } else {
+        const curFrom = view.state.selection.main.from;
+        const nextIdx = matches.findIndex((m) => m.from >= curFrom);
+        targetIdx = nextIdx >= 0 ? nextIdx : 0;
+      }
+
+      const targetMatch = matches[targetIdx];
+      view.dispatch({
+        effects: [
+          setSearchQuery.of(cmQuery),
+          EditorView.scrollIntoView(targetMatch.from, { y: 'center' }),
+        ],
+        selection: { anchor: targetMatch.from, head: targetMatch.to },
+      });
+
+      onInFileSearchMatchInfoRef.current?.({
+        total: matches.length,
+        currentIndex: targetIdx,
+        invalidRegex,
+      });
+    } else {
+      view.dispatch({
+        effects: setSearchQuery.of(cmQuery),
+      });
+      if (criteriaChanged && searchState.fromWorkspaceHandoff && searchState.anchorLine) {
+        // Fallback: jump to anchorLine even if no regex match matched raw line
+        const validLine = Math.min(Math.max(1, searchState.anchorLine), view.state.doc.lines);
+        const line = view.state.doc.line(validLine);
+        view.dispatch({
+          selection: { anchor: line.from },
+          effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+        });
+      }
+      computeAndPublishMatchInfo(view, searchState);
+    }
+  }, [
+    isActiveTab,
+    viewMode,
+    relativePath,
+    workspacePath,
+    inFileSearch?.isOpen,
+    inFileSearch?.query,
+    inFileSearch?.replaceText,
+    inFileSearch?.caseSensitive,
+    inFileSearch?.wholeWord,
+    inFileSearch?.isRegex,
+    inFileSearch?.requestKey,
+    inFileSearch?.fromWorkspaceHandoff,
+    inFileSearch?.anchorLine,
+    inFileSearch?.anchorColumn,
+  ]);
+
+  // Register search/replace navigation commands for the active tab
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!isActiveTab || !view) return;
+
+    const actions: EditorSearchActions = {
+      findNext: () => {
+        if (viewRef.current !== view) return;
+        findNext(view);
+        const sel = view.state.selection.main;
+        view.dispatch({ effects: EditorView.scrollIntoView(sel.from, { y: 'center' }) });
+        computeAndPublishMatchInfo(view, inFileSearchRef.current);
+      },
+      findPrevious: () => {
+        if (viewRef.current !== view) return;
+        findPrevious(view);
+        const sel = view.state.selection.main;
+        view.dispatch({ effects: EditorView.scrollIntoView(sel.from, { y: 'center' }) });
+        computeAndPublishMatchInfo(view, inFileSearchRef.current);
+      },
+      replaceNext: () => {
+        if (viewRef.current !== view) return;
+        replaceNext(view);
+        const sel = view.state.selection.main;
+        view.dispatch({ effects: EditorView.scrollIntoView(sel.from, { y: 'center' }) });
+        computeAndPublishMatchInfo(view, inFileSearchRef.current);
+      },
+      replaceAll: () => {
+        if (viewRef.current !== view) return;
+        replaceAll(view);
+        computeAndPublishMatchInfo(view, inFileSearchRef.current);
+      },
+      getSelectedSingleLineText: () => {
+        if (viewRef.current !== view) return '';
+        const sel = view.state.selection.main;
+        if (sel.empty || sel.to - sel.from > 200) return '';
+        const selected = view.state.doc.sliceString(sel.from, sel.to);
+        return selected.includes('\n') ? '' : selected;
+      },
+      focus: () => {
+        if (viewRef.current === view && isVisibleRef.current) {
+          view.focus();
+        }
+      },
+    };
+
+    onRegisterSearchActionsRef.current?.(actions);
+    return () => {
+      onRegisterSearchActionsRef.current?.(null);
+    };
+  }, [isActiveTab, relativePath, workspacePath]);
 
   return (
     <div

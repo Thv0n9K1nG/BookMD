@@ -142,6 +142,10 @@ export const vi: TranslationSchema = {
     openFileTooltip: 'Mở tệp này',
     matchCount: '{count} kết quả',
     jumpToLineTooltip: 'Nhảy tới dòng {line} trong {file}',
+    collapseFile: 'Thu gọn kết quả của tệp này',
+    expandFile: 'Mở rộng kết quả của tệp này',
+    collapseAll: 'Thu gọn tất cả',
+    expandAll: 'Mở rộng tất cả',
   },
   commandPalette: {
     placeholder: 'Gõ lệnh hoặc hành động...',
@@ -151,6 +155,8 @@ export const vi: TranslationSchema = {
     newNote: 'Tạo ghi chú mới',
     newFolder: 'Tạo thư mục mới',
     search: 'Tìm kiếm toàn bộ Workspace',
+    findInFile: 'Tìm kiếm trong tài liệu hiện tại',
+    replaceInFile: 'Tìm & Thay thế trong tài liệu hiện tại',
     exportPdf: 'Xuất tài liệu sang PDF chuẩn in ấn',
     backup: 'Sao lưu Dữ liệu (Backup Workspace/Folder/File)',
     consolidateImages: 'Đồng bộ & Chuẩn hóa ảnh trong tài liệu',
@@ -296,6 +302,14 @@ export const vi: TranslationSchema = {
     searchWorkspace: {
       name: 'Tìm kiếm toàn bộ Workspace',
       description: 'Mở cửa sổ tìm kiếm từ khóa trong mọi file',
+    },
+    findInFile: {
+      name: 'Tìm kiếm trong tài liệu hiện tại',
+      description: 'Mở thanh tìm kiếm tùy chỉnh cho file đang xem/chỉnh sửa',
+    },
+    replaceInFile: {
+      name: 'Tìm & Thay thế trong tài liệu',
+      description: 'Tìm kiếm và thay thế hàng loạt nội dung trong trình soạn thảo',
     },
     commandPalette: {
       name: 'Bảng lệnh nhanh (Command Palette)',
@@ -564,5 +578,20 @@ export const vi: TranslationSchema = {
     resetBtn: 'Khôi phục mặc định',
     exportBtn: 'Xuất PDF ngay',
     exportingBtn: 'Đang chuẩn bị...',
+  },
+  findReplace: {
+    ariaLabel: 'Tìm kiếm và thay thế trong tài liệu',
+    toggleReplace: 'Hiện/ẩn phần Thay thế (Replace)',
+    findPlaceholder: 'Tìm trong file... (↑/↓ hoặc Enter để nhảy)',
+    replacePlaceholder: 'Thay thế bằng... (Enter = 1, Alt+Enter = Tất cả)',
+    emptyCount: '0 / 0',
+    invalidRegex: 'Regex lỗi',
+    noResults: '0 / 0',
+    previousMatch: 'Kết quả trước (Shift+Enter / ↑ / Shift+F3)',
+    nextMatch: 'Kết quả tiếp theo (Enter / ↓ / F3)',
+    replaceOne: 'Thay thế kết quả hiện tại (Enter)',
+    replaceAll: 'Thay thế tất cả trong file (Alt+Enter)',
+    replaceBtn: 'Thay',
+    replaceAllBtn: 'Tất cả',
   },
 };

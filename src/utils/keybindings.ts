@@ -139,6 +139,20 @@ export const KEYBINDING_DEFINITIONS: KeybindingDef[] = [
     description: 'Mở cửa sổ tìm kiếm từ khóa trong mọi file',
   },
   {
+    id: 'findInFile',
+    name: 'Tìm kiếm trong tài liệu hiện tại',
+    category: 'application',
+    defaultKey: 'Ctrl+F',
+    description: 'Mở thanh tìm kiếm từ khóa trong file đang xem/chỉnh sửa',
+  },
+  {
+    id: 'replaceInFile',
+    name: 'Tìm & Thay thế trong tài liệu',
+    category: 'application',
+    defaultKey: 'Ctrl+H',
+    description: 'Mở thanh tìm kiếm kèm thay thế nội dung trong file hiện tại',
+  },
+  {
     id: 'commandPalette',
     name: 'Bảng lệnh nhanh (Command Palette)',
     category: 'application',

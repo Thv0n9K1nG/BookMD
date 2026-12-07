@@ -5,7 +5,7 @@ import 'katex/dist/katex.min.css';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { resolveImageSource } from '../../utils/imagePath';
 import { readImageData, isTauri } from '../../services/ipc';
-import { ViewMode } from '../../types';
+import { ViewMode, InFileSearchState, InFileSearchMatchInfo } from '../../types';
 import { CopyIcon } from '../common/Icons';
 import { generateHeadingSlug, findHeadingElement } from '../../utils/slug';
 import { markdownMathPlugin } from '../../utils/markdownMath';
@@ -13,6 +13,7 @@ import { markdownMermaidPlugin } from '../../utils/markdownMermaid';
 import footnote from 'markdown-it-footnote';
 import mermaid from 'mermaid';
 import { getFileSessionState, saveEditorSessionState } from '../../utils/editorSession';
+import { unwrapPreviewMatches, wrapPreviewMatches } from '../../utils/inFileSearch';
 import { useTranslation } from '../../i18n';
 
 interface PreviewProps {
@@ -23,6 +24,9 @@ interface PreviewProps {
   viewMode?: ViewMode;
   isVisible?: boolean;
   theme?: string;
+  inFileSearch?: InFileSearchState;
+  previewSearchNavCommand?: { direction: 'next' | 'prev'; seq: number };
+  onPreviewSearchMatchInfo?: (info: InFileSearchMatchInfo) => void;
   onNavigateToFile?: (relPath: string) => void;
   onToast?: (message: string, type?: 'info' | 'success' | 'error') => void;
 }
@@ -35,6 +39,9 @@ export const Preview: React.FC<PreviewProps> = ({
   viewMode,
   isVisible,
   theme,
+  inFileSearch,
+  previewSearchNavCommand,
+  onPreviewSearchMatchInfo,
   onNavigateToFile,
   onToast,
 }) => {
@@ -53,6 +60,11 @@ export const Preview: React.FC<PreviewProps> = ({
   const isEffectiveVisible = isVisible ?? (viewMode === 'preview' || viewMode === 'split');
   const isEffectiveVisibleRef = useRef<boolean>(isEffectiveVisible);
   isEffectiveVisibleRef.current = isEffectiveVisible;
+  const onPreviewSearchMatchInfoRef = useRef(onPreviewSearchMatchInfo);
+  onPreviewSearchMatchInfoRef.current = onPreviewSearchMatchInfo;
+  const previewMatchIndexRef = useRef<number>(-1);
+  const lastSearchNavSeqRef = useRef<number>(0);
+  const lastPreviewCriteriaKeyRef = useRef<string>('');
   const [copyMenu, setCopyMenu] = useState<{
     x: number;
     y: number;
@@ -216,6 +228,7 @@ export const Preview: React.FC<PreviewProps> = ({
     }
 
     // Morph the DOM tree smoothly, preserving existing image elements and focus
+    unwrapPreviewMatches(container);
     const temp = document.createElement('div');
     temp.className = 'preview-pane';
     temp.id = 'bookmd-preview';
@@ -609,6 +622,103 @@ export const Preview: React.FC<PreviewProps> = ({
       isCancelled = true;
     };
   }, [renderedHtml, theme, t]);
+
+  // In-File Find DOM highlighting for Preview & Split modes
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    if (!inFileSearch?.isOpen || !inFileSearch.query) {
+      unwrapPreviewMatches(container);
+      previewMatchIndexRef.current = -1;
+      lastPreviewCriteriaKeyRef.current = '';
+      if (viewMode === 'preview') {
+        onPreviewSearchMatchInfoRef.current?.({ total: 0, currentIndex: -1, invalidRegex: false });
+      }
+      return;
+    }
+
+    const criteriaKey = [
+      inFileSearch.isOpen,
+      inFileSearch.query,
+      inFileSearch.caseSensitive,
+      inFileSearch.wholeWord,
+      inFileSearch.isRegex,
+      inFileSearch.requestKey,
+      relativePath,
+      workspacePath || '',
+    ].join('::');
+
+    const navSeq = previewSearchNavCommand?.seq || 0;
+    const navTriggered = navSeq > 0 && navSeq !== lastSearchNavSeqRef.current;
+    const criteriaChanged = criteriaKey !== lastPreviewCriteriaKeyRef.current;
+
+    lastSearchNavSeqRef.current = navSeq;
+    lastPreviewCriteriaKeyRef.current = criteriaKey;
+
+    let desiredIndex = Math.max(0, previewMatchIndexRef.current);
+    let anchorLine: number | undefined;
+
+    if (navTriggered) {
+      const prevIdx = previewMatchIndexRef.current;
+      if (prevIdx < 0) {
+        desiredIndex = 0;
+      } else {
+        desiredIndex =
+          previewSearchNavCommand?.direction === 'prev' ? prevIdx - 1 : prevIdx + 1;
+      }
+    } else if (criteriaChanged) {
+      if (inFileSearch.fromWorkspaceHandoff && inFileSearch.anchorLine) {
+        desiredIndex = -1;
+        anchorLine = inFileSearch.anchorLine;
+      } else {
+        desiredIndex = 0;
+      }
+    }
+
+    const res = wrapPreviewMatches(
+      container,
+      inFileSearch.query,
+      {
+        caseSensitive: inFileSearch.caseSensitive,
+        wholeWord: inFileSearch.wholeWord,
+        isRegex: inFileSearch.isRegex,
+      },
+      desiredIndex,
+      anchorLine
+    );
+
+    previewMatchIndexRef.current = res.currentIndex;
+
+    if (viewMode === 'preview') {
+      onPreviewSearchMatchInfoRef.current?.({
+        total: res.total,
+        currentIndex: res.currentIndex,
+        invalidRegex: res.invalidRegex,
+      });
+      if ((navTriggered || criteriaChanged) && res.activeElement) {
+        const elToScroll = res.activeElement;
+        requestAnimationFrame(() => {
+          elToScroll.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      }
+    }
+  }, [
+    renderedHtml,
+    viewMode,
+    relativePath,
+    workspacePath,
+    inFileSearch?.isOpen,
+    inFileSearch?.query,
+    inFileSearch?.caseSensitive,
+    inFileSearch?.wholeWord,
+    inFileSearch?.isRegex,
+    inFileSearch?.requestKey,
+    inFileSearch?.fromWorkspaceHandoff,
+    inFileSearch?.anchorLine,
+    previewSearchNavCommand?.seq,
+    previewSearchNavCommand?.direction,
+  ]);
 
   // 3. Right-click context menu for selected text, code blocks, or mermaid diagrams
   useEffect(() => {

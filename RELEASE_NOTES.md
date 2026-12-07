@@ -1,3 +1,26 @@
+# Release Notes — BookMD v0.3.0
+
+**BookMD v0.3.0** disables WebView2's built-in browser shortcuts (`Ctrl+F`, `F5`/`Ctrl+R`, `F12`, etc.), introduces a custom **In-File Find & Replace** toolbar (`Ctrl+F` / `Ctrl+H`) working across Editor, Split, and Preview modes, and upgrades **Workspace Search (`Ctrl+Shift+F`)** with per-file collapse controls and seamless keyword handoff.
+
+---
+
+## 🎯 Key Features & Improvements
+
+### 1. Upgraded Workspace Search (`Ctrl+Shift+F`)
+- **Expand / Collapse per File**: Each file group header now has an interactive chevron button to expand or collapse its matches, plus a **Collapse all / Expand all** toggle in the summary bar when multiple files match.
+- **Preserved & Auto-Selected Keyword**: Reopening Workspace Search keeps your previous keyword, flags, and results (resetting only when switching workspaces) and highlights (`select()`) the query text so you can immediately type a new query or pick another file.
+- **Direct Handoff to In-File Search**: Clicking any matched entry opens the file at that line and automatically populates the custom `Ctrl+F` bar right on the matched occurrence, ready for stepping forward/backward through all matches inside the file.
+
+### 2. Custom In-File Find & Replace (`Ctrl+F` / `Ctrl+H`)
+- **Works in Editor, Split & Preview**: Highlights matches via `@codemirror/search` in CodeMirror and `<mark>` overlays in Preview, showing live `i / N` match counts.
+- **Fast Arrow Navigation & Replace**: Supports `▲` / `▼` buttons, `ArrowUp` / `ArrowDown` and `Enter` / `Shift+Enter` inside the Find input, `F3` / `Shift+F3`, and **Replace / Replace All** (`Ctrl+H`) in Editor and Split modes.
+- **Customizable Shortcuts & Full Localization**: Added `Find in Active Document` (`Ctrl+F`) and `Find & Replace in Document` (`Ctrl+H`) to Settings → Keybindings and Command Palette in both Vietnamese and English.
+
+### 3. Native WebView2 Accelerator Disabling
+- Disabled WebView2's built-in browser accelerators (`SetAreBrowserAcceleratorKeysEnabled(false)`) and `devtools` (`"devtools": false`), eliminating the default browser Find overlay and preventing accidental browser reload/DevTools shortcuts without affecting standard clipboard/editing hotkeys.
+
+---
+
 # Release Notes — BookMD v0.2.4
 
 **BookMD v0.2.4** fixes `<br>` line-break loss when pasting rich HTML code snippets from web pages/terminals and removes Chromium/WebView2's unwanted `"tauri.localhost"` URL footer during default PDF exports.
