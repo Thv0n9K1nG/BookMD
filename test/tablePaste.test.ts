@@ -181,6 +181,42 @@ describe('Rich Text & Table Paste Utilities', () => {
     expect(md).toContain('```typescript\nconsole.log("hello");\n```');
   });
 
+  it('preserves <br> line breaks inside <pre><code><span> pasted snippets', () => {
+    const html = `
+      <div class="terminal-container">
+        <div class="terminal-content ">
+          <pre class="terminal-code language-shell-session"><code class="language-shell-session"><span class="token output">msf6 &gt; sessions
+
+Active sessions
+===============
+
+Id Name Type Information Connection<br style="box-sizing: border-box;"> -- ---- ---- ----------- ----------<br style="box-sizing: border-box;"> 1 meterpreter x64/wind NT AUTHORITY\\SYSTEM @ 10.81.117.184:4444 -&gt;<br style="box-sizing: border-box;"> ows STRATFORD-WS01 10.81.162.215:49159<br style="box-sizing: border-box;"> (10.81.162.215)</span></code></pre>
+        </div>
+      </div>
+      <p>Let's break down the columns:</p>
+    `;
+
+    const md = htmlToMarkdown(html);
+    expect(md).not.toBeNull();
+    expect(md).toContain('```shell-session\n');
+    expect(md).toContain(
+      'Id Name Type Information Connection\n' +
+        ' -- ---- ---- ----------- ----------\n' +
+        ' 1 meterpreter x64/wind NT AUTHORITY\\SYSTEM @ 10.81.117.184:4444 ->\n' +
+        ' ows STRATFORD-WS01 10.81.162.215:49159\n' +
+        ' (10.81.162.215)'
+    );
+    expect(md).toContain("Let's break down the columns:");
+  });
+
+  it('preserves line breaks in div-wrapped code blocks and inline code with <br>', () => {
+    const html = `<pre><code><div class="line">line 1</div><div class="line">line 2</div></code></pre><p>Inline: <code>foo<br>bar</code></p>`;
+    const md = htmlToMarkdown(html);
+    expect(md).not.toBeNull();
+    expect(md).toContain('```\nline 1\nline 2\n```');
+    expect(md).toContain('Inline: `foo bar`');
+  });
+
   it('converts strikethrough tags', () => {
     const html = `<p>Price: <s>$100</s> <del>$80</del> <strong>$50</strong></p>`;
     const md = htmlToMarkdown(html);

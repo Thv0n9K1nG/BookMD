@@ -1,6 +1,6 @@
 [package]
 name = "bookmd"
-version = "0.2.3"
+version = "0.2.4"
 description = "A lightweight, filesystem-first Markdown workspace for technical notes"
 authors = ["you"]
 edition = "2021"

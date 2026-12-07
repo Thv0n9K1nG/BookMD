@@ -1,3 +1,20 @@
+# Release Notes — BookMD v0.2.4
+
+**BookMD v0.2.4** fixes `<br>` line-break loss when pasting rich HTML code snippets from web pages/terminals and removes Chromium/WebView2's unwanted `"tauri.localhost"` URL footer during default PDF exports.
+
+---
+
+## 🎯 Key Fixes & Improvements
+
+### 1. Preserve `<br>` Line Breaks in Pasted Code Blocks
+- **Accurate Code Extraction (`tablePaste.ts`)**: Pasting HTML code blocks whose lines are separated by `<br>` elements inside `<pre><code><span>...</span></code></pre>` (such as TryHackMe terminal blocks) or `<div>`/`<p>` line wrappers now preserves every line break in the generated Markdown fenced block instead of merging lines together.
+- **Inline Code & Hyphenated Languages**: Inline `<code>` containing `<br>` cleanly inserts spaces between wrapped tokens, and hyphenated language classes such as `language-shell-session` are preserved intact.
+
+### 2. Clean Default PDF Export Without `tauri.localhost` Footer
+- **Automatic Default Header/Footer Suppression (`exportPdf.ts`)**: When exporting to PDF with custom Header/Footer disabled (or with only one of Header/Footer enabled, or Cover-Page suppression active), BookMD now emits empty CSS `@page` margin boxes (`content: "";`) so Chromium/WebView2 suppresses its default `"tauri.localhost"` URL footer and automatic page header.
+
+---
+
 # Release Notes — BookMD v0.2.3
 
 **BookMD v0.2.3** introduces a zero-jump persistent multi-tab editor architecture that completely eliminates scrollbar flickering when switching between tabs, alongside an experimental **Customizable PDF Header & Footer** workflow (`ExportPdfModal`) powered by CSS Paged Media (`@page` margin boxes).

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-07
+
+### Fixed
+- **Clipboard `<br>` Line-Break Preservation (`src/utils/tablePaste.ts`)**:
+  - Replaced raw `el.textContent` extraction inside `<pre>` code blocks and `<code>`/`<kbd>`/`<tt>` spans (including table-cell inline code) with `extractCodeText()`, preserving `<br>` tags and block-level line wrappers (`<div>`, `<p>`, `<li>`, `<tr>`) as newlines instead of collapsing multi-line snippets (such as pasted terminal blocks) onto a single line.
+  - Expanded `<pre>` fenced-language detection (`/(?:language|lang)-([\w-]+)/i` checking both `<code>` and `<pre>`) so hyphenated identifiers such as `language-shell-session` are retained accurately.
+- **Suppress Default `tauri.localhost` PDF Footer (`src/utils/exportPdf.ts`)**:
+  - Updated `buildPagedHeaderFooterCss()` to emit empty CSS `@page` margin boxes (`content: "";`) for inactive header/footer edges (`@top-*` and `@bottom-*`) as well as `@page :first` when `hideOnFirstPage` is active.
+  - Prevents Chromium/WebView2 from injecting its default `"tauri.localhost"` URL footer and page title header on default PDF exports, single-edge custom exports, and suppressed cover pages.
+- **Automated Tests (`test/tablePaste.test.ts`, `test/exportPdf.test.ts`)**:
+  - Added tests for `<br>` and block-wrapper line-break preservation in pasted HTML code snippets and for default/partial/first-page `@page` margin-box suppression in PDF print HTML.
+
 ## [0.2.3] - 2026-11-26
 
 ### Fixed & Added

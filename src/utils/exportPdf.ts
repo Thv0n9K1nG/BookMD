@@ -111,9 +111,19 @@ export function buildPagedHeaderFooterCss(
   const topMargin = hasHeader ? '22mm' : '18mm';
   const bottomMargin = hasFooter ? '22mm' : '18mm';
 
-  if (!hasHeader && !hasFooter) {
-    return `@page {\n      size: A4;\n      margin: ${topMargin} 16mm ${bottomMargin} 16mm;\n    }`;
-  }
+  // Empty string margin boxes (content: "") override and suppress Chromium/WebView2's built-in
+  // default header/footer (such as the "tauri.localhost" URL footer) even when custom header/footer are off.
+  const suppressEdgeBoxes = (slots: string[], clearBorders = false): string =>
+    slots
+      .map((slot) =>
+        clearBorders
+          ? `\n      ${slot} { content: ""; border: none; padding: 0; margin: 0; }`
+          : `\n      ${slot} { content: ""; }`
+      )
+      .join('');
+
+  const topSlots = ['@top-left', '@top-center', '@top-right'];
+  const bottomSlots = ['@bottom-left', '@bottom-center', '@bottom-right'];
 
   const fontSizePt = Math.min(14, Math.max(7, Number(cfg.fontSizePt) || 9));
   const textColor = sanitizeCssColor(cfg.textColor);
@@ -126,26 +136,28 @@ export function buildPagedHeaderFooterCss(
     ? 'border-top: 0.5pt solid #cbd5e1; padding-top: 4pt; margin-top: 4pt;'
     : '';
 
-  const buildSlotRule = (slot: string, text: string, isRowActive: boolean, extraStyle: string) => {
-    if (!isRowActive) return '';
+  const buildSlotRule = (slot: string, text: string, extraStyle: string) => {
     const contentExpr = text && text.trim() ? templateToCssContent(text, vars) : cfg.showDivider ? '""' : 'none';
     if (contentExpr === 'none') return '';
     return `\n      ${slot} {\n        content: ${contentExpr};\n        ${sharedBoxStyle}\n        ${extraStyle}\n      }`;
   };
 
-  const headerCss =
-    buildSlotRule('@top-left', cfg.headerLeft, hasHeader, `${headerDividerStyle} vertical-align: bottom; text-align: left;`) +
-    buildSlotRule('@top-center', cfg.headerCenter, hasHeader, `${headerDividerStyle} vertical-align: bottom; text-align: center;`) +
-    buildSlotRule('@top-right', cfg.headerRight, hasHeader, `${headerDividerStyle} vertical-align: bottom; text-align: right;`);
+  const headerCss = hasHeader
+    ? buildSlotRule('@top-left', cfg.headerLeft, `${headerDividerStyle} vertical-align: bottom; text-align: left;`) +
+      buildSlotRule('@top-center', cfg.headerCenter, `${headerDividerStyle} vertical-align: bottom; text-align: center;`) +
+      buildSlotRule('@top-right', cfg.headerRight, `${headerDividerStyle} vertical-align: bottom; text-align: right;`)
+    : suppressEdgeBoxes(topSlots);
 
-  const footerCss =
-    buildSlotRule('@bottom-left', cfg.footerLeft, hasFooter, `${footerDividerStyle} vertical-align: top; text-align: left;`) +
-    buildSlotRule('@bottom-center', cfg.footerCenter, hasFooter, `${footerDividerStyle} vertical-align: top; text-align: center;`) +
-    buildSlotRule('@bottom-right', cfg.footerRight, hasFooter, `${footerDividerStyle} vertical-align: top; text-align: right;`);
+  const footerCss = hasFooter
+    ? buildSlotRule('@bottom-left', cfg.footerLeft, `${footerDividerStyle} vertical-align: top; text-align: left;`) +
+      buildSlotRule('@bottom-center', cfg.footerCenter, `${footerDividerStyle} vertical-align: top; text-align: center;`) +
+      buildSlotRule('@bottom-right', cfg.footerRight, `${footerDividerStyle} vertical-align: top; text-align: right;`)
+    : suppressEdgeBoxes(bottomSlots);
 
-  const firstPageRule = cfg.hideOnFirstPage
-    ? `\n    @page :first {\n      margin-top: 18mm;\n      margin-bottom: 18mm;\n      @top-left { content: none; border: none; }\n      @top-center { content: none; border: none; }\n      @top-right { content: none; border: none; }\n      @bottom-left { content: none; border: none; }\n      @bottom-center { content: none; border: none; }\n      @bottom-right { content: none; border: none; }\n    }`
-    : '';
+  const firstPageRule =
+    cfg.hideOnFirstPage && (hasHeader || hasFooter)
+      ? `\n    @page :first {\n      margin-top: 18mm;\n      margin-bottom: 18mm;${suppressEdgeBoxes([...topSlots, ...bottomSlots], true)}\n    }`
+      : '';
 
   return `@page {
       size: A4;

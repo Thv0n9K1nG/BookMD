@@ -36,7 +36,7 @@ describe('PDF Export Header & Footer Utilities', () => {
     expect(formatted).toBe('Docker.md | Trang 2/8');
   });
 
-  it('builds clean default @page rule when header and footer are disabled', () => {
+  it('emits empty margin boxes when header and footer are disabled to suppress browser URL footer', () => {
     const css = buildPagedHeaderFooterCss(DEFAULT_PDF_EXPORT_CONFIG, {
       title: 'README.md',
       date: '26/11/2026',
@@ -45,8 +45,35 @@ describe('PDF Export Header & Footer Utilities', () => {
 
     expect(css).toContain('size: A4;');
     expect(css).toContain('margin: 18mm 16mm 18mm 16mm;');
-    expect(css).not.toContain('@top-left');
-    expect(css).not.toContain('@bottom-right');
+    expect(css).toContain('@top-left { content: ""; }');
+    expect(css).toContain('@top-center { content: ""; }');
+    expect(css).toContain('@top-right { content: ""; }');
+    expect(css).toContain('@bottom-left { content: ""; }');
+    expect(css).toContain('@bottom-center { content: ""; }');
+    expect(css).toContain('@bottom-right { content: ""; }');
+    expect(css).not.toContain('@page :first');
+  });
+
+  it('suppresses default browser footer even when only custom header is enabled', () => {
+    const css = buildPagedHeaderFooterCss(
+      {
+        ...DEFAULT_PDF_EXPORT_CONFIG,
+        enableHeader: true,
+        headerLeft: '{title}',
+        enableFooter: false,
+      },
+      {
+        title: 'Notes.md',
+        date: '26/11/2026',
+        workspace: 'BookMD',
+      }
+    );
+
+    expect(css).toContain('margin: 22mm 16mm 18mm 16mm;');
+    expect(css).toContain('content: "Notes.md";');
+    expect(css).toContain('@bottom-left { content: ""; }');
+    expect(css).toContain('@bottom-center { content: ""; }');
+    expect(css).toContain('@bottom-right { content: ""; }');
   });
 
   it('generates @page margin boxes, divider borders, and @page :first suppression when configured', () => {
@@ -85,6 +112,7 @@ describe('PDF Export Header & Footer Utilities', () => {
     expect(css).toContain('color: #334155;');
     expect(css).toContain('border-bottom: 0.5pt solid #cbd5e1;');
     expect(css).toContain('@page :first');
+    expect(css).toContain('@bottom-left { content: ""; border: none; padding: 0; margin: 0; }');
   });
 
   it('embeds generated @page rules cleanly inside generatePrintHtml output', async () => {

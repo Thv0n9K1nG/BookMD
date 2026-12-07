@@ -129,20 +129,19 @@ export function htmlToMarkdown(html: string): string | null {
     // 1. Code blocks (<pre>)
     if (tag === 'pre') {
       const codeEl = el.querySelector('code');
-      let lang = '';
-      if (codeEl) {
-        const cls = codeEl.getAttribute('class') || '';
-        const match = cls.match(/(?:language|lang)-(\w+)/i);
-        if (match) lang = match[1];
-      }
-      const text = el.textContent || '';
+      const langClass =
+        (codeEl ? codeEl.getAttribute('class') : '') || el.getAttribute('class') || '';
+      const langMatch = langClass.match(/(?:language|lang)-([\w-]+)/i);
+      const lang = langMatch ? langMatch[1] : '';
+
+      const text = extractCodeText(el);
       const cleanText = text.replace(/^\n+|\n+$/g, '');
       return `\n\n\`\`\`${lang}\n${cleanText}\n\`\`\`\n\n`;
     }
 
     // 2. Inline Code (<code>, <kbd>, <tt>)
     if (tag === 'code' || tag === 'kbd' || tag === 'tt') {
-      const text = el.textContent || '';
+      const text = extractCodeText(el).replace(/\n+/g, ' ');
       return `\`${text.trim()}\``;
     }
 
@@ -300,6 +299,35 @@ export function htmlToMarkdown(html: string): string | null {
   return cleaned || null;
 }
 
+/**
+ * Extracts text inside code/pre elements while turning <br> and block wrappers into newlines.
+ */
+function extractCodeText(node: any): string {
+  if (!node) return '';
+  if (node.nodeType === 3) {
+    return (node.textContent || '').replace(/\r\n?/g, '\n');
+  }
+  if (node.nodeType !== 1) {
+    return '';
+  }
+
+  const tag = (node.tagName || '').toLowerCase();
+  if (tag === 'br') {
+    return '\n';
+  }
+
+  let inner = '';
+  for (const child of Array.from(node.childNodes || [])) {
+    inner += extractCodeText(child);
+  }
+
+  if (tag === 'div' || tag === 'p' || tag === 'li' || tag === 'tr') {
+    return inner.endsWith('\n') ? inner : `${inner}\n`;
+  }
+
+  return inner;
+}
+
 export function wrapFormatting(text: string, marker: string): string {
   if (!text || !text.trim()) return text;
   const leadingSpaces = (text.match(/^\s*/) || [''])[0];
@@ -328,7 +356,7 @@ export function convertTableCellToMarkdown(cell: any): string {
 
     // Code
     if (tag === 'code' || tag === 'kbd' || tag === 'tt') {
-      const codeText = (el.textContent || '').replace(/\r?\n+/g, ' ').replace(/\|/g, '\\|').trim();
+      const codeText = extractCodeText(el).replace(/\n+/g, ' ').replace(/\|/g, '\\|').trim();
       return codeText ? `\`${codeText}\`` : '';
     }
 
