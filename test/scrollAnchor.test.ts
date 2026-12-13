@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, vi } from 'vitest';
+import { EditorState } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
 import {
   findPreviewElementForLine,
   capturePreviewAnchor,
@@ -147,5 +149,50 @@ describe('Scroll Anchor & Focus Synchronization Utilities', () => {
     expect(computeEditorTargetScrollTop(1200, 24, 600, { y: 'start' })).toBe(1200);
     // Preserving cursor viewport offset across Editor <-> Split reflow
     expect(computeEditorTargetScrollTop(15000, 20, 600, { yOffset: 240 })).toBe(14760);
+  });
+
+  it('retains dispatched cursor selection on line 1 and middle lines when focusing CodeMirror after external blur', () => {
+    const host = document.createElement('div');
+    const externalBtn = document.createElement('button');
+    document.body.appendChild(externalBtn);
+    document.body.appendChild(host);
+
+    const docLines = ['# Header 1'];
+    for (let i = 2; i <= 200; i++) {
+      docLines.push(i === 100 ? '## Middle Header 100' : `Line ${i} body text`);
+    }
+
+    const view = new EditorView({
+      state: EditorState.create({ doc: docLines.join('\n') }),
+      parent: host,
+    });
+
+    // Simulate cursor previously active near the bottom (line 195), then external TOC focus/click
+    const posBottom = view.state.doc.line(195).from;
+    view.dispatch({ selection: { anchor: posBottom } });
+    view.focus();
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(195);
+
+    // Clicking TOC item blurs contentDOM first
+    externalBtn.focus();
+
+    // Dispatch selection to line 1 and focus via EditorView.prototype.focus() (DOMObserver-safe)
+    const posLine1 = view.state.doc.line(1).from;
+    view.dispatch({ selection: { anchor: posLine1 }, effects: EditorView.scrollIntoView(posLine1, { y: 'center' }) });
+    view.focus();
+    expect(view.state.selection.main.head).toBe(posLine1);
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(1);
+
+    // Repeat jump to middle header (line 100) after external blur
+    externalBtn.focus();
+    const posLine100 = view.state.doc.line(100).from;
+    view.dispatch({ selection: { anchor: posLine100 }, effects: EditorView.scrollIntoView(posLine100, { y: 'center' }) });
+    view.focus();
+    expect(view.state.selection.main.head).toBe(posLine100);
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(100);
+
+    view.destroy();
+    host.remove();
+    externalBtn.remove();
   });
 });

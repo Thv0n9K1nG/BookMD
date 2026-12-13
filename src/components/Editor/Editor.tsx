@@ -161,8 +161,8 @@ export const Editor: React.FC<EditorProps> = ({
 
   const prevSearchCriteriaKeyRef = useRef<string>('');
 
-  const captureEditorAnchors = (view: EditorView) => {
-    if (!isVisibleRef.current || isRestoringScrollRef.current) return;
+  const captureEditorAnchors = (view: EditorView, force = false) => {
+    if (!isVisibleRef.current || (!force && isRestoringScrollRef.current)) return;
     const scroller = view.scrollDOM;
     if (!scroller || scroller.clientHeight <= 0) return;
 
@@ -250,13 +250,25 @@ export const Editor: React.FC<EditorProps> = ({
       !inFileSearchRef.current?.isOpen &&
       !document.activeElement?.closest('.find-replace-bar')
     ) {
-      view.contentDOM.focus({ preventScroll: true });
+      view.focus();
+    }
+
+    // Immediately record the target anchor so a rapid Split -> Preview switch before rAF2
+    // does not fall back to a stale pre-jump scrollTop/cursor offset.
+    if (isVisibleRef.current && scroller.clientHeight > 0) {
+      captureEditorAnchors(view, true);
     }
 
     // Wait two frames so CodeMirror measures actual wrapped heights around `safePos` before final adjustment
     raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
-        if (cancelled || viewRef.current !== view || !view.scrollDOM || view.scrollDOM.clientHeight <= 0) {
+        if (
+          cancelled ||
+          viewRef.current !== view ||
+          !isVisibleRef.current ||
+          !view.scrollDOM ||
+          view.scrollDOM.clientHeight <= 0
+        ) {
           isRestoringScrollRef.current = false;
           return;
         }
@@ -271,6 +283,15 @@ export const Editor: React.FC<EditorProps> = ({
         }
         if (options.yOffset == null) {
           view.dispatch({ effects: EditorView.scrollIntoView(safePos, { y }) });
+        }
+        if (
+          options.focus &&
+          options.select &&
+          isVisibleRef.current &&
+          !inFileSearchRef.current?.isOpen &&
+          !document.activeElement?.closest('.find-replace-bar')
+        ) {
+          view.focus();
         }
         isRestoringScrollRef.current = false;
         captureEditorAnchors(view);
@@ -794,9 +815,7 @@ export const Editor: React.FC<EditorProps> = ({
     if (!view) return;
 
     if (!isVisible) {
-      if (view.scrollDOM.clientHeight > 0) {
-        captureEditorAnchors(view);
-      }
+      jumpCancelRef.current?.();
       if (view.hasFocus) {
         view.contentDOM.blur();
       }
@@ -845,7 +864,7 @@ export const Editor: React.FC<EditorProps> = ({
         lastVisibleWidthRef.current = currentWidth;
       }
       if (shouldFocus) {
-        view.contentDOM.focus({ preventScroll: true });
+        view.focus();
       }
       return;
     }
@@ -876,7 +895,7 @@ export const Editor: React.FC<EditorProps> = ({
         lastVisibleWidthRef.current = currentWidth;
       }
       if (shouldFocus) {
-        view.contentDOM.focus({ preventScroll: true });
+        view.focus();
       }
       return;
     }
@@ -896,7 +915,7 @@ export const Editor: React.FC<EditorProps> = ({
         lastVisibleWidthRef.current = view.scrollDOM.clientWidth;
       }
       if (shouldFocus) {
-        view.contentDOM.focus({ preventScroll: true });
+        view.focus();
       }
       isRestoringScrollRef.current = false;
     });

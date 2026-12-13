@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useEffect, useState } from 'react';
+import React, { useMemo, useRef, useEffect, useLayoutEffect, useState } from 'react';
 import MarkdownIt from 'markdown-it';
 import morphdom from 'morphdom';
 import 'katex/dist/katex.min.css';
@@ -267,10 +267,13 @@ export const Preview: React.FC<PreviewProps> = ({
       const target = computeTargetTop();
       if (target !== null) {
         container.scrollTop = target;
+        savedScrollTopRef.current = container.scrollTop;
       }
     };
 
-    // Apply across two frames so CSS width reflow & morphdom layout commit completely
+    // Apply synchronously (pre-paint when called from useLayoutEffect) so width reflows
+    // never flash at Chromium's overflow-anchor offset, then refine across two frames.
+    applyTarget();
     raf1 = requestAnimationFrame(() => {
       applyTarget();
       raf2 = requestAnimationFrame(() => {
@@ -515,7 +518,8 @@ export const Preview: React.FC<PreviewProps> = ({
       }
 
       // Scroll into view when active cursor line moved OR an explicit TOC/Search navigation occurred
-      if (lineOrNavChanged && !isRestoringScrollRef.current) {
+      if (lineOrNavChanged) {
+        restoreCancelRef.current?.();
         const containerRect = container.getBoundingClientRect();
         const targetRect = targetEl.getBoundingClientRect();
         const isComfortablyVisible =
@@ -523,14 +527,39 @@ export const Preview: React.FC<PreviewProps> = ({
           targetRect.bottom <= containerRect.bottom - 40;
 
         if (!isComfortablyVisible) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        // Keep anchor synced with current focus element
-        setTimeout(() => {
-          if (containerRef.current === container) {
+          const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+          const elTopInScroll = targetRect.top - containerRect.top + container.scrollTop;
+          const targetTop = Math.max(
+            0,
+            Math.min(
+              maxScroll,
+              elTopInScroll - Math.max(0, (container.clientHeight - targetRect.height) / 2)
+            )
+          );
+          const isDistantJump = Math.abs(targetTop - container.scrollTop) > container.clientHeight * 1.5;
+
+          if (isDistantJump) {
+            // Instant jump for long-distance TOC/Search navigation so the scroll settles
+            // immediately and anchor capture records the final target instead of a mid-animation frame.
+            container.scrollTop = targetTop;
             capturePreviewAnchors(container);
+            requestAnimationFrame(() => {
+              if (containerRef.current === container) {
+                capturePreviewAnchors(container);
+              }
+            });
+          } else {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            // Keep anchor synced with current focus element after smooth scroll settles
+            setTimeout(() => {
+              if (containerRef.current === container) {
+                capturePreviewAnchors(container);
+              }
+            }, 350);
           }
-        }, 120);
+        } else {
+          capturePreviewAnchors(container);
+        }
       }
     }, 60);
 
@@ -878,7 +907,7 @@ export const Preview: React.FC<PreviewProps> = ({
   }, [relativePath, workspacePath]);
 
   // Preserve & restore scroll anchor across Split <-> Preview width changes and Editor -> Preview transitions
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     const wasVisible = wasEffectiveVisibleRef.current;
     wasEffectiveVisibleRef.current = isEffectiveVisible;
@@ -906,6 +935,9 @@ export const Preview: React.FC<PreviewProps> = ({
     const prevWidth = lastVisibleWidthRef.current;
     const widthChanged =
       currentWidth > 0 && prevWidth > 0 && Math.abs(currentWidth - prevWidth) > 8;
+    if (currentWidth > 0) {
+      lastVisibleWidthRef.current = currentWidth;
+    }
 
     const cancel = restorePreviewScrollReliably(container, () => {
       // Case 1: Cursor moved in Editor mode while Preview was hidden -> focus Preview on cursor

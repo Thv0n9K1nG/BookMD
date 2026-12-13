@@ -1,3 +1,21 @@
+# Release Notes — BookMD v0.3.2
+
+**BookMD v0.3.2** resolves a critical regression from `v0.3.1` where Outline/TOC jumps (such as clicking `#1` / `L1` or middle headings) scrolled the editor without moving the caret cleanly—causing CodeMirror to revert cursor selection back to the old position and leaving Split Preview stuck—and eliminates `Split ↔ Preview` scroll drift with synchronous pre-paint anchoring.
+
+---
+
+## 🎯 Key Fixes
+
+### 1. Reliable Cursor Placement & Focus on TOC / Middle-File Jumps (`Editor.tsx`)
+- **CodeMirror `DOMObserver`-Safe Focusing**: Replaced raw `view.contentDOM.focus({ preventScroll: true })` with `view.focus()` across `scrollToPosReliably()` and view visibility transitions. Because `view.focus()` updates DOM selection inside CodeMirror's `observer.ignore()` guard, clicking a heading in Outline/TOC after editing at the bottom or middle of a long document cleanly moves both `.cm-activeLine` and the browser caret to the target line without reverting to stale DOM selections.
+- **Immediate Anchor Commit Across Fast Switches**: Recorded editor anchors immediately upon jumping and cancelled pending `rAF` scroll restores when hiding the pane, preventing rapid `Split → Preview → Split` toggles from restoring a pre-jump scroll position.
+
+### 2. Instant Preview Jumps & Zero-Drift `Split ↔ Preview` Reflow (`Preview.tsx`)
+- **Instant Long-Distance Jumps & Always-On TOC Sync**: Long-range cursor/TOC jumps (`> 1.5×` viewport height) now scroll Preview instantaneously and capture the settled `[data-source-line]` anchor right away without waiting for a smooth-scroll animation or dropping jumps while a restore frame is active.
+- **Pre-Paint `useLayoutEffect` Restoration**: Switched Preview reflow restoration to `useLayoutEffect` with immediate target scroll placement before paint, keeping the active cursor element locked at its viewport offset across repeated `Split ↔ Preview` and `Editor → Preview → Split` switches.
+
+---
+
 # Release Notes — BookMD v0.3.1
 
 **BookMD v0.3.1** fixes long-distance Outline/TOC jumps failing to scroll CodeMirror (such as jumping from deep inside a file back to `#1` / Line 1) and eliminates the severe scroll jump when toggling between **Split** and **Preview** (as well as **Editor ↔ Split / Preview**).

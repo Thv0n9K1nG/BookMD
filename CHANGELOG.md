@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-13
+
+### Fixed
+- **DOMObserver-Safe Editor Cursor Focus & Middle/Top TOC Jumps (`src/components/Editor/Editor.tsx`)**:
+  - Replaced direct `view.contentDOM.focus({ preventScroll: true })` calls with CodeMirror's `view.focus()`, which invokes `focusPreventScroll` and `docView.updateSelection()` inside `observer.ignore()`. Previously, clicking an Outline/TOC heading blurred `contentDOM` and triggered Chromium `DOMObserver.onSelectionChange` on refocus, snapping the caret and `.cm-activeLine` back to stale DOM selection near the bottom/middle of long documents (`L1` / mid-document jumps) and leaving Preview stuck on the old line.
+  - Added immediate visible anchor capture inside `scrollToPosReliably()` (`captureEditorAnchors(view, true)`), cancelled in-flight rAF scroll restores when Editor becomes hidden, and re-verified `view.focus()` after `raf2` line-height stabilization.
+- **Synchronous Pre-Paint `Split <-> Preview` Anchoring & Instant Long-Range Preview Jumps (`src/components/Preview/Preview.tsx`)**:
+  - Switched visibility/reflow restoration from `useEffect` to `useLayoutEffect` with immediate pre-paint scroll application in `restorePreviewScrollReliably()`, eliminating visible frame flashes and native `overflow-anchor` drift during `Split <-> Preview` width reflows.
+  - Removed `!isRestoringScrollRef.current` suppression from cursor/TOC focus tracking (`lineOrNavChanged`), cancelled stale restore timers before jumping, and used instant scroll + immediate anchor capture for distant TOC/Search jumps (`> 1.5x` viewport height) instead of reading mid-animation `smooth` offsets.
+- **Regression Tests (`test/scrollAnchor.test.ts`)**:
+  - Added CodeMirror `EditorView` integration test verifying cursor selection stays pinned to line 1 and middle lines when focusing via `view.focus()` after external blur.
+
 ## [0.3.1] - 2026-12-13
 
 ### Fixed
