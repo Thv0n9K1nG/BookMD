@@ -51,6 +51,7 @@ import {
   selectAnchorMatchIndex,
   InFileMatch,
 } from '../../utils/inFileSearch';
+import { computeEditorTargetScrollTop } from '../../utils/scrollAnchor';
 import { useTranslation } from '../../i18n';
 
 export interface EditorSearchActions {
@@ -112,12 +113,16 @@ export const Editor: React.FC<EditorProps> = ({
   const viewRef = useRef<EditorView | null>(null);
   const savedScrollTopRef = useRef<number>(0);
   const savedTopVisiblePosRef = useRef<number>(0);
+  const savedCursorOffsetRef = useRef<number | null>(null);
+  const lastVisibleWidthRef = useRef<number>(0);
+  const savedSessionWidthRef = useRef<number>(0);
+  const pendingTargetLineRef = useRef<number | null>(null);
+  const jumpCancelRef = useRef<(() => void) | null>(null);
   const isVisibleRef = useRef<boolean>(isVisible);
   isVisibleRef.current = isVisible;
   const isActiveTabRef = useRef<boolean>(isActiveTab);
   isActiveTabRef.current = isActiveTab;
   const wasVisibleRef = useRef<boolean>(isVisible);
-  const prevViewModeRef = useRef<ViewMode | undefined>(viewMode);
   const isRestoringScrollRef = useRef<boolean>(false);
   const isInitialMountRestoreRef = useRef<boolean>(true);
   const contentRef = useRef(content);
@@ -155,6 +160,124 @@ export const Editor: React.FC<EditorProps> = ({
   onRegisterSearchActionsRef.current = onRegisterSearchActions;
 
   const prevSearchCriteriaKeyRef = useRef<string>('');
+
+  const captureEditorAnchors = (view: EditorView) => {
+    if (!isVisibleRef.current || isRestoringScrollRef.current) return;
+    const scroller = view.scrollDOM;
+    if (!scroller || scroller.clientHeight <= 0) return;
+
+    const scrollTop = scroller.scrollTop;
+    const width = scroller.clientWidth;
+    const topPos = view.lineBlockAtHeight(scrollTop).from;
+    const sel = view.state.selection.main;
+    const line = view.state.doc.lineAt(sel.head);
+
+    let cursorOffset: number | null = null;
+    const coords = view.coordsAtPos(sel.head);
+    const sr = scroller.getBoundingClientRect();
+    if (coords && coords.bottom > sr.top + 4 && coords.top < sr.bottom - 4) {
+      cursorOffset = coords.top - sr.top;
+    }
+
+    savedScrollTopRef.current = scrollTop;
+    savedTopVisiblePosRef.current = topPos;
+    savedCursorOffsetRef.current = cursorOffset;
+    if (width > 0) {
+      lastVisibleWidthRef.current = width;
+    }
+
+    saveEditorSessionState(relativePath, workspacePathRef.current, {
+      anchor: sel.anchor,
+      head: sel.head,
+      line: line.number,
+      col: sel.head - line.from + 1,
+      editorScrollTop: scrollTop,
+      topVisiblePos: topPos,
+      cursorViewportOffset: cursorOffset,
+      editorViewportWidth: width > 0 ? width : undefined,
+    });
+  };
+
+  /**
+   * Reliably scrolls CodeMirror to `pos` across arbitrary viewport distances and wrapped lines,
+   * avoiding CodeMirror 6's unmeasured BlockGap scrollIntoView stall on long jumps.
+   */
+  const scrollToPosReliably = (
+    view: EditorView,
+    pos: number,
+    options: {
+      y?: 'center' | 'start';
+      yOffset?: number | null;
+      select?: boolean;
+      focus?: boolean;
+      onSettled?: () => void;
+    } = {}
+  ) => {
+    jumpCancelRef.current?.();
+
+    const y = options.y || 'center';
+    const safePos = Math.max(0, Math.min(pos, view.state.doc.length));
+    const scroller = view.scrollDOM;
+    const viewH = scroller.clientHeight || 500;
+    const estBlock = view.lineBlockAt(safePos);
+    const estTop = computeEditorTargetScrollTop(estBlock.top, estBlock.height, viewH, {
+      y,
+      yOffset: options.yOffset,
+    });
+
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    const cancel = () => {
+      cancelled = true;
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      isRestoringScrollRef.current = false;
+    };
+    jumpCancelRef.current = cancel;
+
+    isRestoringScrollRef.current = true;
+    scroller.scrollTop = estTop;
+
+    view.dispatch({
+      effects: EditorView.scrollIntoView(safePos, { y }),
+      ...(options.select ? { selection: { anchor: safePos } } : {}),
+    });
+
+    if (
+      options.focus &&
+      isVisibleRef.current &&
+      !inFileSearchRef.current?.isOpen &&
+      !document.activeElement?.closest('.find-replace-bar')
+    ) {
+      view.contentDOM.focus({ preventScroll: true });
+    }
+
+    // Wait two frames so CodeMirror measures actual wrapped heights around `safePos` before final adjustment
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (cancelled || viewRef.current !== view || !view.scrollDOM || view.scrollDOM.clientHeight <= 0) {
+          isRestoringScrollRef.current = false;
+          return;
+        }
+        const actualBlock = view.lineBlockAt(safePos);
+        const h = view.scrollDOM.clientHeight;
+        const targetTop = computeEditorTargetScrollTop(actualBlock.top, actualBlock.height, h, {
+          y,
+          yOffset: options.yOffset,
+        });
+        if (Math.abs(view.scrollDOM.scrollTop - targetTop) > 2) {
+          view.scrollDOM.scrollTop = targetTop;
+        }
+        if (options.yOffset == null) {
+          view.dispatch({ effects: EditorView.scrollIntoView(safePos, { y }) });
+        }
+        isRestoringScrollRef.current = false;
+        captureEditorAnchors(view);
+        options.onSettled?.();
+      });
+    });
+  };
 
   const computeAndPublishMatchInfo = (view: EditorView, searchState: InFileSearchState | undefined) => {
     if (!isActiveTabRef.current) return { matches: [] as InFileMatch[], invalidRegex: false };
@@ -585,22 +708,16 @@ export const Editor: React.FC<EditorProps> = ({
             if (isActiveTabRef.current) {
               onCursorChangeRef.current?.(line.number, col);
             }
-            const topPos = isVisibleRef.current
-              ? update.view.lineBlockAtHeight(update.view.scrollDOM.scrollTop).from
-              : savedTopVisiblePosRef.current;
-            if (isVisibleRef.current) {
-              savedTopVisiblePosRef.current = topPos;
+            if (!isRestoringScrollRef.current && isVisibleRef.current) {
+              captureEditorAnchors(update.view);
+            } else {
+              saveEditorSessionState(relativePath, workspacePath, {
+                anchor: sel.anchor,
+                head: sel.head,
+                line: line.number,
+                col,
+              });
             }
-            saveEditorSessionState(relativePath, workspacePath, {
-              anchor: sel.anchor,
-              head: sel.head,
-              line: line.number,
-              col,
-              editorScrollTop: isVisibleRef.current
-                ? update.view.scrollDOM.scrollTop
-                : savedScrollTopRef.current,
-              topVisiblePos: topPos,
-            });
             if (isActiveTabRef.current && inFileSearchRef.current?.isOpen) {
               computeAndPublishMatchInfo(update.view, inFileSearchRef.current);
             }
@@ -629,27 +746,29 @@ export const Editor: React.FC<EditorProps> = ({
     const restoredTopPos = savedSession?.topVisiblePos || 0;
     savedScrollTopRef.current = restoredScroll;
     savedTopVisiblePosRef.current = restoredTopPos;
+    savedCursorOffsetRef.current = savedSession?.cursorViewportOffset ?? null;
+    savedSessionWidthRef.current = savedSession?.editorViewportWidth || 0;
+    lastVisibleWidthRef.current = scrollerWidthInit(view);
     isInitialMountRestoreRef.current = Boolean(savedSession);
+
+    function scrollerWidthInit(v: EditorView) {
+      return isVisibleRef.current && v.scrollDOM.clientWidth > 0 ? v.scrollDOM.clientWidth : 0;
+    }
 
     const scroller = view.scrollDOM;
     const handleScroll = () => {
-      if (!isVisibleRef.current || isRestoringScrollRef.current) return;
-      savedScrollTopRef.current = scroller.scrollTop;
-      const topPos = view.lineBlockAtHeight(scroller.scrollTop).from;
-      savedTopVisiblePosRef.current = topPos;
-      saveEditorSessionState(relativePath, workspacePath, {
-        editorScrollTop: scroller.scrollTop,
-        topVisiblePos: topPos,
-      });
+      captureEditorAnchors(view);
     };
     scroller.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
+      jumpCancelRef.current?.();
       const sel = view.state.selection.main;
       const line = view.state.doc.lineAt(sel.head);
       const topPos = isVisibleRef.current
         ? view.lineBlockAtHeight(scroller.scrollTop).from
         : savedTopVisiblePosRef.current;
+      const w = isVisibleRef.current && scroller.clientWidth > 0 ? scroller.clientWidth : lastVisibleWidthRef.current;
       saveEditorSessionState(relativePath, workspacePath, {
         anchor: sel.anchor,
         head: sel.head,
@@ -657,6 +776,8 @@ export const Editor: React.FC<EditorProps> = ({
         col: sel.head - line.from + 1,
         editorScrollTop: isVisibleRef.current ? scroller.scrollTop : savedScrollTopRef.current,
         topVisiblePos: topPos,
+        cursorViewportOffset: savedCursorOffsetRef.current,
+        editorViewportWidth: w > 0 ? w : undefined,
       });
       scroller.removeEventListener('scroll', handleScroll);
       view.destroy();
@@ -668,15 +789,13 @@ export const Editor: React.FC<EditorProps> = ({
   useEffect(() => {
     const view = viewRef.current;
     const wasVisible = wasVisibleRef.current;
-    const prevMode = prevViewModeRef.current;
     wasVisibleRef.current = isVisible;
-    prevViewModeRef.current = viewMode;
 
     if (!view) return;
 
     if (!isVisible) {
-      if (view.scrollDOM.scrollTop > 0) {
-        savedScrollTopRef.current = view.scrollDOM.scrollTop;
+      if (view.scrollDOM.clientHeight > 0) {
+        captureEditorAnchors(view);
       }
       if (view.hasFocus) {
         view.contentDOM.blur();
@@ -694,12 +813,25 @@ export const Editor: React.FC<EditorProps> = ({
     const isFreshSessionRestore = isInitialMountRestoreRef.current;
     isInitialMountRestoreRef.current = false;
 
-    // Width reflow happens only when toggling between full-width Editor and half-width Split
+    const shouldFocus =
+      !wasVisible &&
+      !inFileSearchRef.current?.isOpen &&
+      !document.activeElement?.closest('.find-replace-bar');
+
+    // Execute any TOC/line jump that occurred while Editor was hidden (e.g. in Preview mode)
+    if (pendingTargetLineRef.current !== null) {
+      const pendingLine = pendingTargetLineRef.current;
+      pendingTargetLineRef.current = null;
+      const validLine = Math.min(Math.max(1, pendingLine), view.state.doc.lines);
+      const line = view.state.doc.line(validLine);
+      scrollToPosReliably(view, line.from, { y: 'center', select: true, focus: shouldFocus });
+      return;
+    }
+
+    const currentWidth = view.scrollDOM.clientWidth;
+    const prevWidth = lastVisibleWidthRef.current || (isFreshSessionRestore ? savedSessionWidthRef.current : 0);
     const widthChanged =
-      prevMode !== undefined &&
-      prevMode !== viewMode &&
-      (prevMode === 'editor' || viewMode === 'editor') &&
-      (prevMode === 'split' || viewMode === 'split');
+      currentWidth > 0 && prevWidth > 0 && Math.abs(currentWidth - prevWidth) > 8;
 
     const targetScroll = savedScrollTopRef.current;
     const targetTopPos = savedTopVisiblePosRef.current;
@@ -709,61 +841,74 @@ export const Editor: React.FC<EditorProps> = ({
       Math.abs(view.scrollDOM.scrollTop - targetScroll) > 2;
 
     if (!needsScrollRestore) {
-      // Live tab switch in the same layout: scrollDOM already holds the exact measured pixel position!
-      if (!wasVisible && !inFileSearchRef.current?.isOpen && !document.activeElement?.closest('.find-replace-bar')) {
+      if (currentWidth > 0) {
+        lastVisibleWidthRef.current = currentWidth;
+      }
+      if (shouldFocus) {
         view.contentDOM.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    if (widthChanged) {
+      lastVisibleWidthRef.current = currentWidth;
+      if (savedCursorOffsetRef.current !== null) {
+        scrollToPosReliably(view, view.state.selection.main.head, {
+          yOffset: savedCursorOffsetRef.current,
+          select: false,
+          focus: shouldFocus,
+        });
+      } else {
+        scrollToPosReliably(view, targetTopPos, {
+          y: 'start',
+          select: false,
+          focus: shouldFocus,
+        });
       }
       return;
     }
 
     if (targetScroll <= 0 && targetTopPos <= 0) {
-      if (!wasVisible) {
+      if (view.scrollDOM.scrollTop !== 0) {
+        view.scrollDOM.scrollTop = 0;
+      }
+      if (currentWidth > 0) {
+        lastVisibleWidthRef.current = currentWidth;
+      }
+      if (shouldFocus) {
         view.contentDOM.focus({ preventScroll: true });
       }
       return;
     }
 
+    jumpCancelRef.current?.();
+
     let cancelled = false;
     isRestoringScrollRef.current = true;
 
-    view.requestMeasure({
-      read: () => view.scrollDOM?.clientHeight || 0,
-      write: () => {
-        if (cancelled || viewRef.current !== view || !view.scrollDOM || view.scrollDOM.clientHeight <= 0) {
-          isRestoringScrollRef.current = false;
-          return;
-        }
-
-        if (widthChanged && targetTopPos > 0 && targetTopPos <= view.state.doc.length) {
-          view.dispatch({
-            effects: EditorView.scrollIntoView(targetTopPos, { y: 'start' }),
-          });
-          savedScrollTopRef.current = view.scrollDOM.scrollTop;
-        } else if (targetScroll > 0) {
-          view.scrollDOM.scrollTop = targetScroll;
-          // If reopening a closed tab with wrapped text, verify line anchor on next measure
-          if (isFreshSessionRestore && targetTopPos > 0 && targetTopPos <= view.state.doc.length) {
-            requestAnimationFrame(() => {
-              if (!cancelled && viewRef.current === view && view.scrollDOM) {
-                view.scrollDOM.scrollTop = targetScroll;
-                isRestoringScrollRef.current = false;
-              }
-            });
-            return;
-          }
-        }
-
-        if (!wasVisible && !inFileSearchRef.current?.isOpen && !document.activeElement?.closest('.find-replace-bar')) {
-          view.contentDOM.focus({ preventScroll: true });
-        }
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled || viewRef.current !== view || !view.scrollDOM || view.scrollDOM.clientHeight <= 0) {
         isRestoringScrollRef.current = false;
-      },
+        return;
+      }
+      view.scrollDOM.scrollTop = targetScroll;
+      if (view.scrollDOM.clientWidth > 0) {
+        lastVisibleWidthRef.current = view.scrollDOM.clientWidth;
+      }
+      if (shouldFocus) {
+        view.contentDOM.focus({ preventScroll: true });
+      }
+      isRestoringScrollRef.current = false;
     });
 
-    return () => {
+    const cancelRestore = () => {
       cancelled = true;
+      cancelAnimationFrame(rafId);
       isRestoringScrollRef.current = false;
     };
+    jumpCancelRef.current = cancelRestore;
+
+    return cancelRestore;
   }, [isVisible, isActiveTab, viewMode, relativePath, workspacePath]);
 
   // Dynamically reconfigure theme and font size without recreating EditorView
@@ -818,24 +963,29 @@ export const Editor: React.FC<EditorProps> = ({
       const totalLines = view.state.doc.lines;
       const validLine = Math.min(Math.max(1, targetLine), totalLines);
       const line = view.state.doc.line(validLine);
-      view.dispatch({
-        selection: { anchor: line.from },
-        effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
-      });
-      if (isVisibleRef.current && !inFileSearchRef.current?.isOpen && !document.activeElement?.closest('.find-replace-bar')) {
-        view.focus();
+
+      if (!isVisibleRef.current) {
+        // Editor is hidden (e.g. Preview mode): move selection cleanly and defer scroll until Editor becomes visible
+        pendingTargetLineRef.current = validLine;
+        view.dispatch({ selection: { anchor: line.from } });
+        savedTopVisiblePosRef.current = line.from;
+        savedCursorOffsetRef.current = null;
+        saveEditorSessionState(relativePath, workspacePath, {
+          anchor: line.from,
+          head: line.from,
+          line: validLine,
+          col: 1,
+          topVisiblePos: line.from,
+          cursorViewportOffset: null,
+        });
+        return;
       }
-      requestAnimationFrame(() => {
-        if (viewRef.current === view && view.scrollDOM && isVisibleRef.current) {
-          savedScrollTopRef.current = view.scrollDOM.scrollTop;
-          saveEditorSessionState(relativePath, workspacePath, {
-            anchor: line.from,
-            head: line.from,
-            line: validLine,
-            col: 1,
-            editorScrollTop: view.scrollDOM.scrollTop,
-          });
-        }
+
+      pendingTargetLineRef.current = null;
+      scrollToPosReliably(view, line.from, {
+        y: 'center',
+        select: true,
+        focus: true,
       });
     }
   }, [targetLine, targetLineKey, relativePath, workspacePath]);
@@ -906,12 +1056,12 @@ export const Editor: React.FC<EditorProps> = ({
 
       const targetMatch = matches[targetIdx];
       view.dispatch({
-        effects: [
-          setSearchQuery.of(cmQuery),
-          EditorView.scrollIntoView(targetMatch.from, { y: 'center' }),
-        ],
+        effects: setSearchQuery.of(cmQuery),
         selection: { anchor: targetMatch.from, head: targetMatch.to },
       });
+      if (isVisibleRef.current) {
+        scrollToPosReliably(view, targetMatch.from, { y: 'center', select: false, focus: false });
+      }
 
       onInFileSearchMatchInfoRef.current?.({
         total: matches.length,
@@ -926,10 +1076,12 @@ export const Editor: React.FC<EditorProps> = ({
         // Fallback: jump to anchorLine even if no regex match matched raw line
         const validLine = Math.min(Math.max(1, searchState.anchorLine), view.state.doc.lines);
         const line = view.state.doc.line(validLine);
-        view.dispatch({
-          selection: { anchor: line.from },
-          effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
-        });
+        if (isVisibleRef.current) {
+          scrollToPosReliably(view, line.from, { y: 'center', select: true, focus: false });
+        } else {
+          pendingTargetLineRef.current = validLine;
+          view.dispatch({ selection: { anchor: line.from } });
+        }
       }
       computeAndPublishMatchInfo(view, searchState);
     }
@@ -960,21 +1112,27 @@ export const Editor: React.FC<EditorProps> = ({
         if (viewRef.current !== view) return;
         findNext(view);
         const sel = view.state.selection.main;
-        view.dispatch({ effects: EditorView.scrollIntoView(sel.from, { y: 'center' }) });
+        if (isVisibleRef.current) {
+          scrollToPosReliably(view, sel.from, { y: 'center', select: false, focus: false });
+        }
         computeAndPublishMatchInfo(view, inFileSearchRef.current);
       },
       findPrevious: () => {
         if (viewRef.current !== view) return;
         findPrevious(view);
         const sel = view.state.selection.main;
-        view.dispatch({ effects: EditorView.scrollIntoView(sel.from, { y: 'center' }) });
+        if (isVisibleRef.current) {
+          scrollToPosReliably(view, sel.from, { y: 'center', select: false, focus: false });
+        }
         computeAndPublishMatchInfo(view, inFileSearchRef.current);
       },
       replaceNext: () => {
         if (viewRef.current !== view) return;
         replaceNext(view);
         const sel = view.state.selection.main;
-        view.dispatch({ effects: EditorView.scrollIntoView(sel.from, { y: 'center' }) });
+        if (isVisibleRef.current) {
+          scrollToPosReliably(view, sel.from, { y: 'center', select: false, focus: false });
+        }
         computeAndPublishMatchInfo(view, inFileSearchRef.current);
       },
       replaceAll: () => {

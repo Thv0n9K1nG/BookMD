@@ -1,3 +1,21 @@
+# Release Notes — BookMD v0.3.1
+
+**BookMD v0.3.1** fixes long-distance Outline/TOC jumps failing to scroll CodeMirror (such as jumping from deep inside a file back to `#1` / Line 1) and eliminates the severe scroll jump when toggling between **Split** and **Preview** (as well as **Editor ↔ Split / Preview**).
+
+---
+
+## 🎯 Key Fixes
+
+### 1. Reliable Outline / TOC & Line Jumps (`#1` / Long-Range Jumps)
+- **Two-Stage Viewport Stabilization (`Editor.tsx`)**: Replaced bare `EditorView.scrollIntoView()` calls with `scrollToPosReliably()`, pre-positioning `scrollTop` into CodeMirror's target viewport and re-aligning once wrapped line heights stabilize, while focusing with `preventScroll: true`. Clicking `L1` (or any distant heading/match) now reliably scrolls both **Editor** and **Preview** in **Editor**, **Split**, and **Preview** modes.
+- **Repeat TOC Clicks & Cross-Mode Jumps**: Clicking the same heading again after scrolling away always re-centers Preview (`activeLineKey`), and heading jumps made while in Preview mode carry straight into **Split** / **Editor** cleanly.
+
+### 2. Zero-Jump Mode Switching (`Split ↔ Preview` & `Editor ↔ Split`)
+- **DOM-Anchored Preview Reflow (`scrollAnchor.ts`, `Preview.tsx`)**: Switching between **Split** (50% width) and **Preview** (100% width) no longer applies raw pixel offsets from the previous width. Preview now anchors to the active cursor's `[data-source-line]` element (keeping it at the same screen Y offset, or preserving proportional scroll inside the topmost visible block when cursor is off-screen), and automatically tracks cursor moves made while Preview was hidden in **Editor** mode.
+- **Cursor-Pinned Editor Reflow (`Editor.tsx`)**: Width changes across **Editor ↔ Split** and **Editor → Preview → Split** detect actual container width differences and keep the active cursor pinned at its exact viewport offset when visible.
+
+---
+
 # Release Notes — BookMD v0.3.0
 
 **BookMD v0.3.0** disables WebView2's built-in browser shortcuts (`Ctrl+F`, `F5`/`Ctrl+R`, `F12`, etc.), introduces a custom **In-File Find & Replace** toolbar (`Ctrl+F` / `Ctrl+H`) working across Editor, Split, and Preview modes, and upgrades **Workspace Search (`Ctrl+Shift+F`)** with per-file collapse controls and seamless keyword handoff.

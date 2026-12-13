@@ -1,4 +1,5 @@
 import { normalizeWorkspacePath } from './tabUtils';
+import { PreviewScrollAnchor } from './scrollAnchor';
 
 export interface FileSessionState {
   anchor: number;
@@ -8,6 +9,10 @@ export interface FileSessionState {
   editorScrollTop: number;
   previewScrollTop: number;
   topVisiblePos?: number;
+  cursorViewportOffset?: number | null;
+  editorViewportWidth?: number;
+  previewAnchor?: PreviewScrollAnchor | null;
+  previewViewportWidth?: number;
 }
 
 const sessionStore = new Map<string, FileSessionState>();

@@ -1,0 +1,151 @@
+// @vitest-environment happy-dom
+import { describe, it, expect, vi } from 'vitest';
+import {
+  findPreviewElementForLine,
+  capturePreviewAnchor,
+  resolvePreviewAnchorScrollTop,
+  computeEditorTargetScrollTop,
+} from '../src/utils/scrollAnchor';
+
+function mockRect(top: number, height: number): DOMRect {
+  return {
+    x: 0,
+    y: top,
+    top,
+    left: 0,
+    width: 600,
+    height,
+    right: 600,
+    bottom: top + height,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
+describe('Scroll Anchor & Focus Synchronization Utilities', () => {
+  it('resolves line 1, nested blocks, and blockquote normalization accurately', () => {
+    const container = document.createElement('div');
+    container.innerHTML = `
+      <h1 data-source-line="1" data-source-end-line="1">SQL Injection Introduction</h1>
+      <blockquote data-source-line="10" data-source-end-line="15">
+        <p data-source-line="11" data-source-end-line="13">Quoted paragraph</p>
+      </blockquote>
+      <pre data-source-line="20" data-source-end-line="25"><code>SELECT 1;</code></pre>
+    `;
+
+    const h1 = findPreviewElementForLine(container, 1);
+    expect(h1?.tagName).toBe('H1');
+
+    const normalizedBq = findPreviewElementForLine(container, 12, true);
+    expect(normalizedBq?.tagName).toBe('BLOCKQUOTE');
+
+    const exactInner = findPreviewElementForLine(container, 12, false);
+    expect(exactInner?.tagName).toBe('P');
+
+    const codePre = findPreviewElementForLine(container, 22, false);
+    expect(codePre?.tagName).toBe('PRE');
+  });
+
+  it('keeps active cursor block pinned at identical viewportOffset across Split <-> Preview width reflow', () => {
+    const container = document.createElement('div');
+    container.innerHTML = `
+      <h1 data-source-line="1" data-source-end-line="1">Title</h1>
+      <p data-source-line="200" data-source-end-line="205">Middle paragraph</p>
+      <p data-source-line="450" data-source-end-line="455">Active cursor paragraph</p>
+    `;
+
+    const p450 = container.querySelector('[data-source-line="450"]') as HTMLElement;
+    const p200 = container.querySelector('[data-source-line="200"]') as HTMLElement;
+    const h1 = container.querySelector('[data-source-line="1"]') as HTMLElement;
+
+    // Simulate Split mode (50% width): scrollTop = 10000, p450 sits at top + 180px
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 20000 });
+    let scrollTop = 10000;
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v) => { scrollTop = v; },
+    });
+
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => mockRect(0, 600));
+    vi.spyOn(h1, 'getBoundingClientRect').mockImplementation(() => mockRect(20 - scrollTop, 40));
+    vi.spyOn(p200, 'getBoundingClientRect').mockImplementation(() => mockRect(4500 - scrollTop, 200));
+
+    // In 50% Split mode, p450's document Y is 10180 (so viewport Y = 180 at scrollTop = 10000)
+    let docY450 = 10180;
+    let height450 = 160;
+    vi.spyOn(p450, 'getBoundingClientRect').mockImplementation(() =>
+      mockRect(docY450 - scrollTop, height450)
+    );
+
+    const anchor = capturePreviewAnchor(container, 452);
+    expect(anchor).not.toBeNull();
+    expect(anchor?.line).toBe(450);
+    expect(anchor?.isCursorAnchor).toBe(true);
+    expect(anchor?.viewportOffset).toBe(180);
+
+    // Now switch to Preview mode (100% width): total height halves (11000), p450 reflows to docY = 5400, height = 80
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 11000 });
+    docY450 = 5400;
+    height450 = 80;
+    // Before restoration, stale scrollTop was still 10000!
+    const nextTop = resolvePreviewAnchorScrollTop(container, anchor!);
+    // New scrollTop = 5400 - 180 = 5220 so p450 remains at exact viewportOffset = 180px
+    expect(nextTop).toBe(5220);
+  });
+
+  it('preserves proportional scroll position when cursor is off-screen and top block straddles viewport', () => {
+    const container = document.createElement('div');
+    container.innerHTML = `
+      <h1 data-source-line="1" data-source-end-line="1">Top</h1>
+      <p data-source-line="500" data-source-end-line="510">Long wrapped block</p>
+    `;
+
+    const h1 = container.querySelector('[data-source-line="1"]') as HTMLElement;
+    const p500 = container.querySelector('[data-source-line="500"]') as HTMLElement;
+
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 18000 });
+    let scrollTop = 8000;
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v) => { scrollTop = v; },
+    });
+
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => mockRect(0, 600));
+    vi.spyOn(h1, 'getBoundingClientRect').mockImplementation(() => mockRect(0 - scrollTop, 40));
+
+    // p500 starts at docY 7900 with height 400 -> viewport top = -100, so 25% scrolled through p500
+    let docY500 = 7900;
+    let height500 = 400;
+    vi.spyOn(p500, 'getBoundingClientRect').mockImplementation(() =>
+      mockRect(docY500 - scrollTop, height500)
+    );
+
+    // Cursor is at line 1 (off-screen), so Priority 2 picks p500 with fraction 0.25
+    const anchor = capturePreviewAnchor(container, 1);
+    expect(anchor?.isCursorAnchor).toBe(false);
+    expect(anchor?.line).toBe(500);
+    expect(anchor?.fractionInBlock).toBeCloseTo(0.25, 5);
+
+    // Switch width: p500 moves to docY 4200 and shrinks to height 200
+    docY500 = 4200;
+    height500 = 200;
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 9500 });
+    const nextTop = resolvePreviewAnchorScrollTop(container, anchor!);
+    // Restored top = 4200 + 0.25 * 200 = 4250 (25% through p500!)
+    expect(nextTop).toBe(4250);
+  });
+
+  it('computes CodeMirror target scrollTop safely for line 1, center jumps, and yOffset pinning', () => {
+    // Line 1 (blockTop = 0) centered always clamps to 0
+    expect(computeEditorTargetScrollTop(0, 22, 600, { y: 'center' })).toBe(0);
+    // Line 880 centered places block vertically centered
+    expect(computeEditorTargetScrollTop(18000, 20, 600, { y: 'center' })).toBe(17710);
+    // Explicit top alignment
+    expect(computeEditorTargetScrollTop(1200, 24, 600, { y: 'start' })).toBe(1200);
+    // Preserving cursor viewport offset across Editor <-> Split reflow
+    expect(computeEditorTargetScrollTop(15000, 20, 600, { yOffset: 240 })).toBe(14760);
+  });
+});

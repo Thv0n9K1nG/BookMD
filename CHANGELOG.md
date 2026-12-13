@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-13
+
+### Fixed
+- **Reliable TOC & Cross-File Line Jumps (`#1` / Line 1 & Long-Distance Scroll, `src/components/Editor/Editor.tsx`, `src/components/Preview/Preview.tsx`, `src/App.tsx`)**:
+  - Fixed a bug in both **Editor** and **Split** modes where clicking the `#1` (`L1`) heading in Outline/TOC (or jumping across unmeasured wrapped `BlockGap` sections) moved the cursor and Preview to line 1 while leaving CodeMirror's editor viewport stuck down at the previous scroll offset.
+  - Added two-stage `scrollToPosReliably()` synchronization that sets an estimated `scrollTop` before dispatching `EditorView.scrollIntoView`, focuses with `{ preventScroll: true }`, cancels overlapping restores via `jumpCancelRef`, and re-aligns `scrollTop` after two animation frames once CodeMirror measures real wrapped line heights.
+  - Added `pendingTargetLineRef` so TOC/line jumps performed while in **Preview** mode also center CodeMirror immediately when switching to **Split** or **Editor**, and passed `activeLineKey` to `Preview` so clicking the same TOC heading repeatedly after scrolling away always re-centers cleanly.
+- **Zero-Jump `Split <-> Preview` & `Editor <-> Split` Focus/Scroll Anchoring (`src/utils/scrollAnchor.ts`, `src/components/Preview/Preview.tsx`, `src/components/Editor/Editor.tsx`, `src/utils/editorSession.ts`)**:
+  - Eliminated the large vertical scroll jump when switching between **Split** (50% width) and **Preview** (100% width) in the middle of wrapped documents. Replaced raw pixel-only `previewScrollTop` restoration with semantic DOM block anchoring (`capturePreviewAnchor`, `resolvePreviewAnchorScrollTop`) that keeps the active cursor block (`[data-source-line]`) pinned at its exact viewport offset (or preserves proportional top-block progress when cursor is off-screen) across width reflows, and centers Preview on the cursor when switching from **Editor** mode after moving the cursor.
+  - Upgraded `Editor.tsx` width-change detection to compare live `lastVisibleWidthRef` / `editorViewportWidth` across **all** transitions (including `Editor -> Preview -> Split` and `Split -> Preview -> Editor`) and anchor directly to the visible cursor offset (`cursorViewportOffset`) when the cursor is on screen, falling back to `topVisiblePos` only when scrolled away.
+- **Automated Tests (`test/scrollAnchor.test.ts`)**:
+  - Added unit tests covering line 1 & blockquote `[data-source-line]` element lookup, `Split <-> Preview` width-reflow anchoring, proportional straddled-block scroll preservation, and `computeEditorTargetScrollTop` clamping/pinning.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added & Improved

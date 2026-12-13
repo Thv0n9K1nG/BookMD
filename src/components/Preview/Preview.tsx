@@ -14,6 +14,12 @@ import footnote from 'markdown-it-footnote';
 import mermaid from 'mermaid';
 import { getFileSessionState, saveEditorSessionState } from '../../utils/editorSession';
 import { unwrapPreviewMatches, wrapPreviewMatches } from '../../utils/inFileSearch';
+import {
+  PreviewScrollAnchor,
+  capturePreviewAnchor,
+  findPreviewElementForLine,
+  resolvePreviewAnchorScrollTop,
+} from '../../utils/scrollAnchor';
 import { useTranslation } from '../../i18n';
 
 interface PreviewProps {
@@ -21,6 +27,7 @@ interface PreviewProps {
   relativePath: string;
   workspacePath?: string;
   activeLine?: number;
+  activeLineKey?: number;
   viewMode?: ViewMode;
   isVisible?: boolean;
   theme?: string;
@@ -36,6 +43,7 @@ export const Preview: React.FC<PreviewProps> = ({
   relativePath,
   workspacePath,
   activeLine,
+  activeLineKey,
   viewMode,
   isVisible,
   theme,
@@ -56,10 +64,22 @@ export const Preview: React.FC<PreviewProps> = ({
   const prevDocPathRef = useRef<string>(`${workspacePath || ''}::${relativePath}`);
   const prevThemeRef = useRef<string | undefined>(theme);
   const savedScrollTopRef = useRef<number>(0);
+  const savedAnchorRef = useRef<PreviewScrollAnchor | null>(null);
+  const lastVisibleWidthRef = useRef<number>(0);
   const lastFocusDocLineRef = useRef<string>('');
   const isEffectiveVisible = isVisible ?? (viewMode === 'preview' || viewMode === 'split');
   const isEffectiveVisibleRef = useRef<boolean>(isEffectiveVisible);
   isEffectiveVisibleRef.current = isEffectiveVisible;
+  const wasEffectiveVisibleRef = useRef<boolean>(isEffectiveVisible);
+  const activeLineRef = useRef<number | undefined>(activeLine);
+  activeLineRef.current = activeLine;
+  const lastActiveLineWhileVisibleRef = useRef<number | undefined>(
+    isEffectiveVisible ? activeLine : undefined
+  );
+  const hasBeenVisibleForDocRef = useRef<boolean>(isEffectiveVisible);
+  const lastHandledNavKeyRef = useRef<number>(activeLineKey || 0);
+  const isRestoringScrollRef = useRef<boolean>(false);
+  const restoreCancelRef = useRef<(() => void) | null>(null);
   const onPreviewSearchMatchInfoRef = useRef(onPreviewSearchMatchInfo);
   onPreviewSearchMatchInfoRef.current = onPreviewSearchMatchInfo;
   const previewMatchIndexRef = useRef<number>(-1);
@@ -203,6 +223,70 @@ export const Preview: React.FC<PreviewProps> = ({
     }
   }, [content, md, relativePath, workspacePath, t]);
 
+  const capturePreviewAnchors = (container: HTMLElement) => {
+    if (!isEffectiveVisibleRef.current || isRestoringScrollRef.current || container.clientHeight <= 0) {
+      return;
+    }
+    const anchor = capturePreviewAnchor(container, activeLineRef.current);
+    const width = container.clientWidth;
+    savedScrollTopRef.current = container.scrollTop;
+    savedAnchorRef.current = anchor;
+    if (width > 0) {
+      lastVisibleWidthRef.current = width;
+    }
+    saveEditorSessionState(relativePath, workspacePath, {
+      previewScrollTop: container.scrollTop,
+      previewAnchor: anchor,
+      previewViewportWidth: width > 0 ? width : undefined,
+    });
+  };
+
+  const restorePreviewScrollReliably = (
+    container: HTMLElement,
+    computeTargetTop: () => number | null
+  ) => {
+    restoreCancelRef.current?.();
+
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    const cancel = () => {
+      cancelled = true;
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      isRestoringScrollRef.current = false;
+    };
+    restoreCancelRef.current = cancel;
+
+    isRestoringScrollRef.current = true;
+
+    const applyTarget = () => {
+      if (cancelled || containerRef.current !== container || container.clientHeight <= 0) {
+        return;
+      }
+      const target = computeTargetTop();
+      if (target !== null) {
+        container.scrollTop = target;
+      }
+    };
+
+    // Apply across two frames so CSS width reflow & morphdom layout commit completely
+    raf1 = requestAnimationFrame(() => {
+      applyTarget();
+      raf2 = requestAnimationFrame(() => {
+        applyTarget();
+        if (!cancelled && containerRef.current === container) {
+          isRestoringScrollRef.current = false;
+          capturePreviewAnchors(container);
+        } else {
+          isRestoringScrollRef.current = false;
+        }
+      });
+    });
+
+    return cancel;
+  };
+
   // Robust DOM reconciliation using morphdom to eliminate image flickering on typing
   useEffect(() => {
     const container = containerRef.current;
@@ -214,16 +298,43 @@ export const Preview: React.FC<PreviewProps> = ({
     if (prevDocPathRef.current !== docIdentity || !container.hasChildNodes()) {
       prevDocPathRef.current = docIdentity;
       container.innerHTML = renderedHtml;
-      const savedScroll = getFileSessionState(relativePath, workspacePath)?.previewScrollTop || 0;
+
+      const session = getFileSessionState(relativePath, workspacePath);
+      const savedScroll = session?.previewScrollTop || 0;
+      const savedAnchor = session?.previewAnchor ?? null;
+      const savedWidth = session?.previewViewportWidth || 0;
       savedScrollTopRef.current = savedScroll;
-      if (savedScroll > 0 && typeof activeLine === 'number') {
-        lastFocusDocLineRef.current = `${workspacePath || ''}::${relativePath}::${activeLine}`;
+      savedAnchorRef.current = savedAnchor;
+      hasBeenVisibleForDocRef.current = isEffectiveVisibleRef.current;
+      lastActiveLineWhileVisibleRef.current = isEffectiveVisibleRef.current
+        ? activeLineRef.current
+        : undefined;
+      if (isEffectiveVisibleRef.current && container.clientWidth > 0) {
+        lastVisibleWidthRef.current = container.clientWidth;
       }
-      requestAnimationFrame(() => {
-        if (containerRef.current) {
-          containerRef.current.scrollTop = savedScroll;
+
+      // Skip restoring old session scroll if user explicitly jumped to a line via TOC / Search
+      const isExplicitNavJump =
+        typeof activeLineKey === 'number' && activeLineKey !== lastHandledNavKeyRef.current;
+
+      if (!isExplicitNavJump && isEffectiveVisibleRef.current) {
+        if (savedScroll > 0 && typeof activeLine === 'number') {
+          lastFocusDocLineRef.current = `${workspacePath || ''}::${relativePath}::${activeLine}::${activeLineKey || 0}`;
         }
-      });
+        restorePreviewScrollReliably(container, () => {
+          const curW = container.clientWidth;
+          if (savedAnchor && curW > 0 && savedWidth > 0 && Math.abs(curW - savedWidth) > 8) {
+            return resolvePreviewAnchorScrollTop(container, savedAnchor);
+          }
+          if (savedAnchor && savedScroll === 0) {
+            return 0;
+          }
+          if (savedScroll > 0) {
+            return savedScroll;
+          }
+          return null;
+        });
+      }
       return;
     }
 
@@ -382,49 +493,15 @@ export const Preview: React.FC<PreviewProps> = ({
     }
 
     scrollTimeoutRef.current = setTimeout(() => {
-      const candidates = Array.from(
-        container.querySelectorAll<HTMLElement>('[data-source-line]')
-      );
-      if (candidates.length === 0) return;
+      const targetEl = findPreviewElementForLine(container, activeLine, true);
+      if (!targetEl) return;
 
-      let bestEl: HTMLElement | null = null;
-      let minSpan = Infinity;
-      let bestStartLine = -1;
-
-      for (const el of candidates) {
-        const start = parseInt(el.getAttribute('data-source-line') || '0', 10);
-        const end = parseInt(el.getAttribute('data-source-end-line') || String(start), 10);
-
-        if (start <= activeLine && activeLine <= end) {
-          const span = end - start;
-          // Prefer more specific element (e.g. li over parent ul/ol)
-          if (span < minSpan) {
-            minSpan = span;
-            bestEl = el;
-          }
-        } else if (minSpan === Infinity && start <= activeLine && start > bestStartLine) {
-          bestStartLine = start;
-          bestEl = el;
-        }
-      }
-
-      if (!bestEl && activeLine <= 1) {
-        bestEl = candidates[0];
-      }
-
-      if (!bestEl) return;
-
-      // If code inside pre, target the pre container
-      let targetEl =
-        bestEl.tagName === 'CODE' && bestEl.parentElement?.tagName === 'PRE'
-          ? (bestEl.parentElement as HTMLElement)
-          : bestEl;
-
-      // If inside blockquote, target the blockquote element
-      if (targetEl.parentElement?.tagName === 'BLOCKQUOTE') {
-        targetEl = targetEl.parentElement as HTMLElement;
-      } else if (targetEl.closest('blockquote')) {
-        targetEl = targetEl.closest('blockquote') as HTMLElement;
+      const focusKey = `${workspacePath || ''}::${relativePath}::${activeLine}::${activeLineKey || 0}`;
+      const lineOrNavChanged = lastFocusDocLineRef.current !== focusKey;
+      lastFocusDocLineRef.current = focusKey;
+      lastHandledNavKeyRef.current = activeLineKey || 0;
+      if (isEffectiveVisibleRef.current) {
+        lastActiveLineWhileVisibleRef.current = activeLine;
       }
 
       if (activeFocusElRef.current !== targetEl) {
@@ -433,28 +510,27 @@ export const Preview: React.FC<PreviewProps> = ({
         }
         targetEl.classList.add('preview-active-focus');
         activeFocusElRef.current = targetEl;
+      } else if (!targetEl.classList.contains('preview-active-focus')) {
+        targetEl.classList.add('preview-active-focus');
+      }
 
-        const focusKey = `${workspacePath || ''}::${relativePath}::${activeLine}`;
-        const lineChanged = lastFocusDocLineRef.current !== focusKey;
-        lastFocusDocLineRef.current = focusKey;
+      // Scroll into view when active cursor line moved OR an explicit TOC/Search navigation occurred
+      if (lineOrNavChanged && !isRestoringScrollRef.current) {
+        const containerRect = container.getBoundingClientRect();
+        const targetRect = targetEl.getBoundingClientRect();
+        const isComfortablyVisible =
+          targetRect.top >= containerRect.top + 40 &&
+          targetRect.bottom <= containerRect.bottom - 40;
 
-        // Scroll into view when active cursor line actually moved
-        if (lineChanged) {
-          const containerRect = container.getBoundingClientRect();
-          const targetRect = targetEl.getBoundingClientRect();
-          const isComfortablyVisible =
-            targetRect.top >= containerRect.top + 40 &&
-            targetRect.bottom <= containerRect.bottom - 40;
-
-          if (!isComfortablyVisible) {
-            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (!isComfortablyVisible) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        // Keep anchor synced with current focus element
+        setTimeout(() => {
+          if (containerRef.current === container) {
+            capturePreviewAnchors(container);
           }
-        }
-      } else {
-        // Keep focus class attached even if DOM re-rendered from typing
-        if (!targetEl.classList.contains('preview-active-focus')) {
-          targetEl.classList.add('preview-active-focus');
-        }
+        }, 120);
       }
     }, 60);
 
@@ -463,7 +539,7 @@ export const Preview: React.FC<PreviewProps> = ({
         clearTimeout(scrollTimeoutRef.current);
       }
     };
-  }, [activeLine, viewMode, renderedHtml, relativePath, workspacePath]);
+  }, [activeLine, activeLineKey, viewMode, renderedHtml, relativePath, workspacePath]);
 
   // 1. Add copy buttons to code blocks in the rendered markdown
   useEffect(() => {
@@ -787,31 +863,83 @@ export const Preview: React.FC<PreviewProps> = ({
     };
   }, [copyMenu]);
 
-  // Track scroll position in preview per file
+  // Track scroll position and source-line anchor in preview per file
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const onScroll = () => {
-      if (!isEffectiveVisibleRef.current) return;
-      savedScrollTopRef.current = el.scrollTop;
-      saveEditorSessionState(relativePath, workspacePath, {
-        previewScrollTop: el.scrollTop,
-      });
+      capturePreviewAnchors(el);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    return () => {
+      restoreCancelRef.current?.();
+      el.removeEventListener('scroll', onScroll);
+    };
   }, [relativePath, workspacePath]);
 
-  // Restore scroll position when becoming visible (e.g. switching back from editor mode)
+  // Preserve & restore scroll anchor across Split <-> Preview width changes and Editor -> Preview transitions
   useEffect(() => {
-    if (isEffectiveVisible && containerRef.current && savedScrollTopRef.current > 0) {
-      const prevScroll = savedScrollTopRef.current;
-      requestAnimationFrame(() => {
-        if (containerRef.current) {
-          containerRef.current.scrollTop = prevScroll;
-        }
-      });
+    const container = containerRef.current;
+    const wasVisible = wasEffectiveVisibleRef.current;
+    wasEffectiveVisibleRef.current = isEffectiveVisible;
+
+    if (!container) return;
+
+    if (!isEffectiveVisible) {
+      lastActiveLineWhileVisibleRef.current = activeLineRef.current;
+      return;
     }
+
+    const currentActiveLine = activeLineRef.current;
+    const cursorMovedWhileHidden =
+      !wasVisible &&
+      typeof currentActiveLine === 'number' &&
+      (!hasBeenVisibleForDocRef.current
+        ? !savedAnchorRef.current && currentActiveLine > 1
+        : lastActiveLineWhileVisibleRef.current !== undefined &&
+          currentActiveLine !== lastActiveLineWhileVisibleRef.current);
+
+    hasBeenVisibleForDocRef.current = true;
+    lastActiveLineWhileVisibleRef.current = currentActiveLine;
+
+    const currentWidth = container.clientWidth;
+    const prevWidth = lastVisibleWidthRef.current;
+    const widthChanged =
+      currentWidth > 0 && prevWidth > 0 && Math.abs(currentWidth - prevWidth) > 8;
+
+    const cancel = restorePreviewScrollReliably(container, () => {
+      // Case 1: Cursor moved in Editor mode while Preview was hidden -> focus Preview on cursor
+      if (cursorMovedWhileHidden && typeof currentActiveLine === 'number') {
+        const targetEl = findPreviewElementForLine(container, currentActiveLine, true);
+        if (targetEl) {
+          const cRect = container.getBoundingClientRect();
+          const r = targetEl.getBoundingClientRect();
+          const elTopInScroll = r.top - cRect.top + container.scrollTop;
+          const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+          return Math.max(
+            0,
+            Math.min(maxScroll, elTopInScroll - Math.max(0, (container.clientHeight - r.height) / 2))
+          );
+        }
+      }
+
+      // Case 2: Split <-> Preview width reflow OR anchor saved -> resolve exact DOM block anchor
+      if (savedAnchorRef.current && (widthChanged || !wasVisible)) {
+        const resolved = resolvePreviewAnchorScrollTop(container, savedAnchorRef.current);
+        if (resolved !== null) {
+          return resolved;
+        }
+      }
+
+      // Case 3: Restore exact saved scrollTop if unchanged width & hidden -> visible
+      if (!wasVisible && savedScrollTopRef.current > 0) {
+        return savedScrollTopRef.current;
+      }
+
+      return null;
+    });
+
+    return cancel;
   }, [isEffectiveVisible, viewMode]);
 
   return (
