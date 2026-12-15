@@ -6,6 +6,7 @@ import {
   findPreviewElementForLine,
   capturePreviewAnchor,
   resolvePreviewAnchorScrollTop,
+  computeCenteredPreviewElementScrollTop,
   computeEditorTargetScrollTop,
 } from '../src/utils/scrollAnchor';
 
@@ -194,5 +195,102 @@ describe('Scroll Anchor & Focus Synchronization Utilities', () => {
     view.destroy();
     host.remove();
     externalBtn.remove();
+  });
+
+  it('captures fenced code block line from child <code> when <pre> lacks data-source-line (never falls back to line 1)', () => {
+    const container = document.createElement('div');
+    container.innerHTML = `
+      <h1 data-source-line="1" data-source-end-line="1">Title</h1>
+      <div class="code-block-wrapper">
+        <pre><code data-source-line="520" data-source-end-line="540" class="language-bash">echo hello</code></pre>
+      </div>
+    `;
+
+    const h1 = container.querySelector('[data-source-line="1"]') as HTMLElement;
+    const pre = container.querySelector('pre') as HTMLElement;
+    const code = container.querySelector('code') as HTMLElement;
+
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 30000 });
+    let scrollTop = 20000;
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v) => { scrollTop = v; },
+    });
+
+    let docYPre = 20220;
+    let heightPre = 180;
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => mockRect(0, 600));
+    vi.spyOn(h1, 'getBoundingClientRect').mockImplementation(() => mockRect(24 - scrollTop, 40));
+    vi.spyOn(pre, 'getBoundingClientRect').mockImplementation(() => mockRect(docYPre - scrollTop, heightPre));
+    vi.spyOn(code, 'getBoundingClientRect').mockImplementation(() => mockRect(docYPre + 12 - scrollTop, heightPre - 24));
+
+    const anchor = capturePreviewAnchor(container, 525);
+    expect(anchor).not.toBeNull();
+    expect(anchor?.line).toBe(520);
+    expect(anchor?.endLine).toBe(540);
+    expect(anchor?.isCursorAnchor).toBe(true);
+    expect(anchor?.viewportOffset).toBe(220);
+
+    // Split -> Preview reflow moves code block to docYPre = 11500
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 18000 });
+    docYPre = 11500;
+    const nextTop = resolvePreviewAnchorScrollTop(container, anchor!);
+    expect(nextTop).toBe(11280);
+  });
+
+  it('refines blank lines inside long lists/blockquotes to nearest preceding child block and ignores 0x0 hidden blocks', () => {
+    const container = document.createElement('div');
+    container.innerHTML = `
+      <ul data-source-line="10" data-source-end-line="900">
+        <li data-source-line="10" data-source-end-line="12"><p data-source-line="10" data-source-end-line="12">First item</p></li>
+        <li data-source-line="495" data-source-end-line="499"><p data-source-line="495" data-source-end-line="499">Target item</p></li>
+        <li data-source-line="505" data-source-end-line="510"><p data-source-line="505" data-source-end-line="510">Next item</p></li>
+      </ul>
+      <details>
+        <p data-source-line="700" data-source-end-line="702">Hidden inside collapsed details</p>
+      </details>
+    `;
+
+    // Line 501 is a blank line between <li> (495..499) and <li> (505..510) inside <ul> (10..900)
+    const targetForGap = findPreviewElementForLine(container, 501, false);
+    expect(targetForGap?.getAttribute('data-source-line')).toBe('495');
+
+    // Collapsed 0x0 element should return null rather than scrolling to top (0)
+    const hiddenP = container.querySelector('[data-source-line="700"]') as HTMLElement;
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 20000 });
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => mockRect(0, 600));
+    vi.spyOn(hiddenP, 'getBoundingClientRect').mockImplementation(() => ({
+      x: 0, y: 0, top: 0, left: 0, width: 0, height: 0, right: 0, bottom: 0, toJSON: () => ({}),
+    } as DOMRect));
+
+    expect(
+      resolvePreviewAnchorScrollTop(container, {
+        line: 700,
+        endLine: 702,
+        viewportOffset: 200,
+        fractionInBlock: 0,
+        isCursorAnchor: true,
+      })
+    ).toBeNull();
+  });
+
+  it('interpolates scrollTop proportionally inside tall multi-line blocks instead of jumping to block start', () => {
+    const container = document.createElement('div');
+    container.innerHTML = `<pre><code data-source-line="100" data-source-end-line="500">long code block</code></pre>`;
+    const pre = container.querySelector('pre') as HTMLElement;
+
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 600 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 20000 });
+    Object.defineProperty(container, 'scrollTop', { configurable: true, value: 0 });
+
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => mockRect(0, 600));
+    // Pre starts at document Y = 2000 and is 8000px tall (much taller than 600px viewport)
+    vi.spyOn(pre, 'getBoundingClientRect').mockImplementation(() => mockRect(2000, 8000));
+
+    // Cursor at line 300 (50% through 100..500) -> 2000 + 0.5 * 8000 = 6000; centered = 6000 - 300 = 5700
+    expect(computeCenteredPreviewElementScrollTop(container, pre, 300)).toBe(5700);
   });
 });

@@ -1,3 +1,20 @@
+# Release Notes — BookMD v0.3.3
+
+**BookMD v0.3.3** eliminates the intermittent bug where switching to **Preview** (`Split ↔ Preview` or `Editor → Preview`) jumped the rendered view back to the top of the file while the cursor was elsewhere—and stayed stuck at the top upon returning to **Split**.
+
+---
+
+## 🎯 Key Fixes
+
+### 1. Fenced Code Block & Container Block Anchoring (`scrollAnchor.ts`, `Preview.tsx`)
+- **Fixed Fenced Code Block Line-1 Fallback**: Previously, `markdown-it` placed `data-source-line` on `<code>` rather than `<pre>`, causing `<pre>` anchor resolution to fall back to line `1` whenever the cursor sat inside a fenced code block (```` ```...``` ````). Switching `Split → Preview` then snapped to line 1 (`scrollTop = 0`) and locked Preview at the top when switching back to `Split`. BookMD now stamps `data-source-line` directly onto fenced `<pre>` elements and resolves attributed descendants safely without ever defaulting to line `1`.
+- **List/Blockquote Gap Refinement & Tall-Block Interpolation**: Placing the cursor on a blank line inside a long list or blockquote now anchors to the closest child item instead of jumping back to the start of the container, hidden `0×0` blocks (such as collapsed `<details>`) are ignored, and blocks taller than the viewport interpolate `scrollTop` proportionally to the active cursor line.
+
+### 2. Race-Free `Split ↔ Preview` and `Editor → Preview` Synchronization (`Preview.tsx`, `App.tsx`)
+- **Pre-Paint Cursor & Anchor Coherency**: Cancelled pending cursor/smooth-scroll timers cleanly on view-mode switches, synced `savedAnchorRef` immediately during pre-paint restoration, prevented explicit cross-tab jumps from overwriting anchors with `0`, and recovered cleanly to the active cursor whenever a stale top-of-file anchor conflicts with `Editor` position.
+
+---
+
 # Release Notes — BookMD v0.3.2
 
 **BookMD v0.3.2** resolves a critical regression from `v0.3.1` where Outline/TOC jumps (such as clicking `#1` / `L1` or middle headings) scrolled the editor without moving the caret cleanly—causing CodeMirror to revert cursor selection back to the old position and leaving Split Preview stuck—and eliminates `Split ↔ Preview` scroll drift with synchronous pre-paint anchoring.

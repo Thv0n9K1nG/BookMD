@@ -1514,7 +1514,7 @@ export const App: React.FC = () => {
               <Preview
                 content={activeTab.content}
                 relativePath={activeTab.relativePath}
-                workspacePath={workspace?.path}
+                workspacePath={activeTab.workspacePath ?? workspace?.path}
                 activeLine={cursorPos.line}
                 activeLineKey={targetLineKey}
                 viewMode={viewMode}

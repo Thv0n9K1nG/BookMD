@@ -17,7 +17,9 @@ import { unwrapPreviewMatches, wrapPreviewMatches } from '../../utils/inFileSear
 import {
   PreviewScrollAnchor,
   capturePreviewAnchor,
+  computeCenteredPreviewElementScrollTop,
   findPreviewElementForLine,
+  getSourceLineRange,
   resolvePreviewAnchorScrollTop,
 } from '../../utils/scrollAnchor';
 import { useTranslation } from '../../i18n';
@@ -61,6 +63,8 @@ export const Preview: React.FC<PreviewProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const activeFocusElRef = useRef<HTMLElement | null>(null);
   const scrollTimeoutRef = useRef<any>(null);
+  const smoothAnchorTimerRef = useRef<any>(null);
+  const pendingCursorSyncRef = useRef<number | null>(null);
   const prevDocPathRef = useRef<string>(`${workspacePath || ''}::${relativePath}`);
   const prevThemeRef = useRef<string | undefined>(theme);
   const savedScrollTopRef = useRef<number>(0);
@@ -125,7 +129,14 @@ export const Preview: React.FC<PreviewProps> = ({
         return prevFence(tokens, idx, options, env, self);
       }
       const rawFence = prevFence(tokens, idx, options, env, self);
-      return `<div class="code-block-wrapper">${rawFence}</div>`;
+      const lineAttr = token.map
+        ? ` data-source-line="${token.map[0] + 1}" data-source-end-line="${token.map[1]}"`
+        : '';
+      const attributedFence =
+        lineAttr && rawFence.startsWith('<pre') && !rawFence.slice(0, 60).includes('data-source-line=')
+          ? rawFence.replace('<pre', `<pre${lineAttr}`)
+          : rawFence;
+      return `<div class="code-block-wrapper">${attributedFence}</div>`;
     };
 
     // 1. Map source lines to block tokens for split-view scroll sync and focus zooming
@@ -260,20 +271,27 @@ export const Preview: React.FC<PreviewProps> = ({
 
     isRestoringScrollRef.current = true;
 
-    const applyTarget = () => {
+    const applyTarget = (): boolean => {
       if (cancelled || containerRef.current !== container || container.clientHeight <= 0) {
-        return;
+        return false;
       }
       const target = computeTargetTop();
       if (target !== null) {
         container.scrollTop = target;
         savedScrollTopRef.current = container.scrollTop;
+        return true;
       }
+      return false;
     };
 
     // Apply synchronously (pre-paint when called from useLayoutEffect) so width reflows
     // never flash at Chromium's overflow-anchor offset, then refine across two frames.
-    applyTarget();
+    if (applyTarget()) {
+      const syncAnchor = capturePreviewAnchor(container, activeLineRef.current);
+      if (syncAnchor) {
+        savedAnchorRef.current = syncAnchor;
+      }
+    }
     raf1 = requestAnimationFrame(() => {
       applyTarget();
       raf2 = requestAnimationFrame(() => {
@@ -300,6 +318,16 @@ export const Preview: React.FC<PreviewProps> = ({
     // Full reset if switching to a different file/workspace or first render
     if (prevDocPathRef.current !== docIdentity || !container.hasChildNodes()) {
       prevDocPathRef.current = docIdentity;
+      restoreCancelRef.current?.();
+      if (scrollTimeoutRef.current) {
+        clearTimeout(scrollTimeoutRef.current);
+        scrollTimeoutRef.current = null;
+      }
+      if (smoothAnchorTimerRef.current) {
+        clearTimeout(smoothAnchorTimerRef.current);
+        smoothAnchorTimerRef.current = null;
+      }
+      pendingCursorSyncRef.current = null;
       container.innerHTML = renderedHtml;
 
       const session = getFileSessionState(relativePath, workspacePath);
@@ -320,23 +348,34 @@ export const Preview: React.FC<PreviewProps> = ({
       const isExplicitNavJump =
         typeof activeLineKey === 'number' && activeLineKey !== lastHandledNavKeyRef.current;
 
-      if (!isExplicitNavJump && isEffectiveVisibleRef.current) {
-        if (savedScroll > 0 && typeof activeLine === 'number') {
+      if (isEffectiveVisibleRef.current) {
+        if (isExplicitNavJump && typeof activeLine === 'number' && activeLine > 0) {
+          lastHandledNavKeyRef.current = activeLineKey || 0;
           lastFocusDocLineRef.current = `${workspacePath || ''}::${relativePath}::${activeLine}::${activeLineKey || 0}`;
+          restorePreviewScrollReliably(container, () => {
+            const targetEl = findPreviewElementForLine(container, activeLine, true);
+            return targetEl
+              ? computeCenteredPreviewElementScrollTop(container, targetEl, activeLine)
+              : null;
+          });
+        } else if (!isExplicitNavJump) {
+          if (savedScroll > 0 && typeof activeLine === 'number') {
+            lastFocusDocLineRef.current = `${workspacePath || ''}::${relativePath}::${activeLine}::${activeLineKey || 0}`;
+          }
+          restorePreviewScrollReliably(container, () => {
+            const curW = container.clientWidth;
+            if (savedAnchor && curW > 0 && savedWidth > 0 && Math.abs(curW - savedWidth) > 8) {
+              return resolvePreviewAnchorScrollTop(container, savedAnchor);
+            }
+            if (savedAnchor && savedScroll === 0) {
+              return 0;
+            }
+            if (savedScroll > 0) {
+              return savedScroll;
+            }
+            return null;
+          });
         }
-        restorePreviewScrollReliably(container, () => {
-          const curW = container.clientWidth;
-          if (savedAnchor && curW > 0 && savedWidth > 0 && Math.abs(curW - savedWidth) > 8) {
-            return resolvePreviewAnchorScrollTop(container, savedAnchor);
-          }
-          if (savedAnchor && savedScroll === 0) {
-            return 0;
-          }
-          if (savedScroll > 0) {
-            return savedScroll;
-          }
-          return null;
-        });
       }
       return;
     }
@@ -495,9 +534,18 @@ export const Preview: React.FC<PreviewProps> = ({
       clearTimeout(scrollTimeoutRef.current);
     }
 
+    const upcomingFocusKey = `${workspacePath || ''}::${relativePath}::${activeLine}::${activeLineKey || 0}`;
+    if (lastFocusDocLineRef.current !== upcomingFocusKey) {
+      pendingCursorSyncRef.current = activeLine;
+    }
+
     scrollTimeoutRef.current = setTimeout(() => {
+      scrollTimeoutRef.current = null;
       const targetEl = findPreviewElementForLine(container, activeLine, true);
-      if (!targetEl) return;
+      if (!targetEl) {
+        pendingCursorSyncRef.current = null;
+        return;
+      }
 
       const focusKey = `${workspacePath || ''}::${relativePath}::${activeLine}::${activeLineKey || 0}`;
       const lineOrNavChanged = lastFocusDocLineRef.current !== focusKey;
@@ -520,27 +568,44 @@ export const Preview: React.FC<PreviewProps> = ({
       // Scroll into view when active cursor line moved OR an explicit TOC/Search navigation occurred
       if (lineOrNavChanged) {
         restoreCancelRef.current?.();
+        if (smoothAnchorTimerRef.current) {
+          clearTimeout(smoothAnchorTimerRef.current);
+          smoothAnchorTimerRef.current = null;
+        }
         const containerRect = container.getBoundingClientRect();
         const targetRect = targetEl.getBoundingClientRect();
-        const isComfortablyVisible =
-          targetRect.top >= containerRect.top + 40 &&
-          targetRect.bottom <= containerRect.bottom - 40;
+        if (targetRect.width <= 0 && targetRect.height <= 0) {
+          pendingCursorSyncRef.current = null;
+          return;
+        }
+        const range = getSourceLineRange(targetEl);
+        let isComfortablyVisible: boolean;
+        if (
+          range &&
+          range.end > range.start &&
+          targetRect.height > container.clientHeight * 0.8
+        ) {
+          const clamped = Math.max(range.start, Math.min(range.end, activeLine));
+          const progress = (clamped - range.start) / (range.end - range.start);
+          const focusPointY = targetRect.top + progress * targetRect.height;
+          isComfortablyVisible =
+            focusPointY >= containerRect.top + 40 && focusPointY <= containerRect.bottom - 40;
+        } else {
+          isComfortablyVisible =
+            targetRect.top >= containerRect.top + 40 &&
+            targetRect.bottom <= containerRect.bottom - 40;
+        }
 
         if (!isComfortablyVisible) {
-          const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-          const elTopInScroll = targetRect.top - containerRect.top + container.scrollTop;
-          const targetTop = Math.max(
-            0,
-            Math.min(
-              maxScroll,
-              elTopInScroll - Math.max(0, (container.clientHeight - targetRect.height) / 2)
-            )
-          );
+          const targetTop =
+            computeCenteredPreviewElementScrollTop(container, targetEl, activeLine) ??
+            container.scrollTop;
           const isDistantJump = Math.abs(targetTop - container.scrollTop) > container.clientHeight * 1.5;
 
           if (isDistantJump) {
             // Instant jump for long-distance TOC/Search navigation so the scroll settles
             // immediately and anchor capture records the final target instead of a mid-animation frame.
+            pendingCursorSyncRef.current = null;
             container.scrollTop = targetTop;
             capturePreviewAnchors(container);
             requestAnimationFrame(() => {
@@ -549,23 +614,34 @@ export const Preview: React.FC<PreviewProps> = ({
               }
             });
           } else {
-            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            pendingCursorSyncRef.current = activeLine;
+            if (targetRect.height > container.clientHeight * 0.8) {
+              container.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } else {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
             // Keep anchor synced with current focus element after smooth scroll settles
-            setTimeout(() => {
+            smoothAnchorTimerRef.current = setTimeout(() => {
+              smoothAnchorTimerRef.current = null;
+              pendingCursorSyncRef.current = null;
               if (containerRef.current === container) {
                 capturePreviewAnchors(container);
               }
             }, 350);
           }
         } else {
+          pendingCursorSyncRef.current = null;
           capturePreviewAnchors(container);
         }
+      } else {
+        pendingCursorSyncRef.current = null;
       }
     }, 60);
 
     return () => {
       if (scrollTimeoutRef.current) {
         clearTimeout(scrollTimeoutRef.current);
+        scrollTimeoutRef.current = null;
       }
     };
   }, [activeLine, activeLineKey, viewMode, renderedHtml, relativePath, workspacePath]);
@@ -915,18 +991,54 @@ export const Preview: React.FC<PreviewProps> = ({
     if (!container) return;
 
     if (!isEffectiveVisible) {
+      if (smoothAnchorTimerRef.current) {
+        clearTimeout(smoothAnchorTimerRef.current);
+        smoothAnchorTimerRef.current = null;
+      }
       lastActiveLineWhileVisibleRef.current = activeLineRef.current;
       return;
     }
 
+    const pendingCursorTarget = pendingCursorSyncRef.current;
+    pendingCursorSyncRef.current = null;
+    if (scrollTimeoutRef.current) {
+      clearTimeout(scrollTimeoutRef.current);
+      scrollTimeoutRef.current = null;
+    }
+    if (smoothAnchorTimerRef.current) {
+      clearTimeout(smoothAnchorTimerRef.current);
+      smoothAnchorTimerRef.current = null;
+    }
+
     const currentActiveLine = activeLineRef.current;
+    const staleTopAnchorForCursor =
+      (!savedAnchorRef.current ||
+        (savedAnchorRef.current.line <= 1 && savedScrollTopRef.current <= 2)) &&
+      typeof currentActiveLine === 'number' &&
+      currentActiveLine > 1;
     const cursorMovedWhileHidden =
       !wasVisible &&
       typeof currentActiveLine === 'number' &&
       (!hasBeenVisibleForDocRef.current
-        ? !savedAnchorRef.current && currentActiveLine > 1
+        ? staleTopAnchorForCursor
         : lastActiveLineWhileVisibleRef.current !== undefined &&
           currentActiveLine !== lastActiveLineWhileVisibleRef.current);
+
+    const inconsistentCursorAnchor =
+      typeof currentActiveLine === 'number' &&
+      currentActiveLine > 1 &&
+      Boolean(
+        savedAnchorRef.current?.isCursorAnchor &&
+          savedAnchorRef.current.endLine < currentActiveLine &&
+          Math.abs(savedAnchorRef.current.line - currentActiveLine) > 10
+      );
+
+    const shouldCenterOnCursor =
+      typeof currentActiveLine === 'number' &&
+      (cursorMovedWhileHidden ||
+        pendingCursorTarget !== null ||
+        inconsistentCursorAnchor ||
+        (!savedAnchorRef.current && currentActiveLine > 1));
 
     hasBeenVisibleForDocRef.current = true;
     lastActiveLineWhileVisibleRef.current = currentActiveLine;
@@ -939,19 +1051,32 @@ export const Preview: React.FC<PreviewProps> = ({
       lastVisibleWidthRef.current = currentWidth;
     }
 
+    const computeCenteredCursorTop = (): number | null => {
+      if (typeof currentActiveLine !== 'number') return null;
+      const targetEl = findPreviewElementForLine(container, currentActiveLine, true);
+      return targetEl
+        ? computeCenteredPreviewElementScrollTop(container, targetEl, currentActiveLine)
+        : null;
+    };
+
+    if (shouldCenterOnCursor && typeof currentActiveLine === 'number') {
+      const targetEl = findPreviewElementForLine(container, currentActiveLine, true);
+      if (targetEl) {
+        if (activeFocusElRef.current !== targetEl) {
+          activeFocusElRef.current?.classList.remove('preview-active-focus');
+          targetEl.classList.add('preview-active-focus');
+          activeFocusElRef.current = targetEl;
+        }
+        lastFocusDocLineRef.current = `${workspacePath || ''}::${relativePath}::${currentActiveLine}::${activeLineKey || 0}`;
+      }
+    }
+
     const cancel = restorePreviewScrollReliably(container, () => {
-      // Case 1: Cursor moved in Editor mode while Preview was hidden -> focus Preview on cursor
-      if (cursorMovedWhileHidden && typeof currentActiveLine === 'number') {
-        const targetEl = findPreviewElementForLine(container, currentActiveLine, true);
-        if (targetEl) {
-          const cRect = container.getBoundingClientRect();
-          const r = targetEl.getBoundingClientRect();
-          const elTopInScroll = r.top - cRect.top + container.scrollTop;
-          const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
-          return Math.max(
-            0,
-            Math.min(maxScroll, elTopInScroll - Math.max(0, (container.clientHeight - r.height) / 2))
-          );
+      // Case 1: Unsettled cursor jump, cursor moved while hidden, or missing/stale cursor anchor -> focus on cursor
+      if (shouldCenterOnCursor) {
+        const centered = computeCenteredCursorTop();
+        if (centered !== null) {
+          return centered;
         }
       }
 
@@ -960,6 +1085,12 @@ export const Preview: React.FC<PreviewProps> = ({
         const resolved = resolvePreviewAnchorScrollTop(container, savedAnchorRef.current);
         if (resolved !== null) {
           return resolved;
+        }
+        if (typeof currentActiveLine === 'number' && currentActiveLine > 1) {
+          const fallbackCentered = computeCenteredCursorTop();
+          if (fallbackCentered !== null) {
+            return fallbackCentered;
+          }
         }
       }
 

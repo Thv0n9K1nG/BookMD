@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-12-15
+
+### Fixed
+- **Root Cause Fix for Intermittent Top-of-File Focus Jumps in `Split -> Preview` & `Preview -> Split` (`src/utils/scrollAnchor.ts`, `src/components/Preview/Preview.tsx`, `src/App.tsx`)**:
+  - **Fenced Code Block `<pre><code>` Anchor Bug (`getSourceLineRange`, `Preview.tsx` `fence`)**: `markdown-it` attaches `data-source-line` to `<code>` rather than `<pre>` on fenced code blocks; `buildAnchorForElement(<pre>)` previously fell back to `'1'`, causing Preview to jump to line 1 (`scrollTop = 0`) whenever switching `Split -> Preview` with the cursor inside a fenced code block (and remain stuck at line 1 when switching back to `Split`). Added `getSourceLineRange()` descendant/ancestor lookup, eliminated the silent `|| '1'` fallback, and stamped `data-source-line` / `data-source-end-line` directly onto fenced `<pre>` tags.
+  - **Container Gap Refinement & Tall Multi-Line Block Interpolation (`findPreviewElementForLine`, `computeCenteredPreviewElementScrollTop`)**: Blank lines inside long `<ul>`/`<ol>`/`<blockquote>`/`<table>` containers now refine to the nearest preceding child `[data-source-line]` block instead of jumping to the container's starting line, collapsed `0x0` hidden blocks are ignored instead of scrolling to `0`, and tall blocks taller than the viewport interpolate `scrollTop` linearly by `activeLine`.
+  - **Mode-Switch Navigation Races & Stale Session Protection (`Preview.tsx`, `App.tsx`)**: Tracked unsettled cursor sync / smooth-scroll timers (`pendingCursorSyncRef`, `smoothAnchorTimerRef`), committed `savedAnchorRef` synchronously right after pre-paint restoration, guarded explicit tab jumps against `scrollTop = 0` overwrite on `innerHTML` replacement, handled stale `{ line: 1 }` anchors when switching `Editor -> Preview`, and aligned `<Preview workspacePath>` with `activeTab.workspacePath ?? workspace?.path`.
+- **Automated Tests (`test/scrollAnchor.test.ts`)**:
+  - Added tests for `<pre><code data-source-line>` lookup without line-1 fallback, blank-line refinement inside long lists, `0x0` collapsed `<details>` exclusion, and tall multi-line block linear scroll interpolation.
+
 ## [0.3.2] - 2026-12-13
 
 ### Fixed

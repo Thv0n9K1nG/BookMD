@@ -25,6 +25,32 @@ function normalizePreviewTargetElement(el: HTMLElement): HTMLElement {
   return targetEl;
 }
 
+const WRAPPER_CONTAINER_TAGS = new Set(['UL', 'OL', 'TABLE', 'TBODY', 'THEAD', 'BLOCKQUOTE']);
+
+/**
+ * Extracts 1-based `[start, end]` source line range from an element or its closest
+ * attributed descendant/ancestor (e.g. `<pre>` wrapping `<code data-source-line="...">`).
+ */
+export function getSourceLineRange(el: HTMLElement): { start: number; end: number } | null {
+  const readAttrs = (node: Element | null): { start: number; end: number } | null => {
+    if (!node) return null;
+    const rawStart = node.getAttribute('data-source-line');
+    if (!rawStart) return null;
+    const start = parseInt(rawStart, 10);
+    if (!Number.isFinite(start) || start <= 0) return null;
+    const rawEnd = node.getAttribute('data-source-end-line');
+    const parsedEnd = rawEnd ? parseInt(rawEnd, 10) : start;
+    const end = Number.isFinite(parsedEnd) && parsedEnd >= start ? parsedEnd : start;
+    return { start, end };
+  };
+
+  return (
+    readAttrs(el) ??
+    readAttrs(el.querySelector('[data-source-line]')) ??
+    readAttrs(el.closest('[data-source-line]'))
+  );
+}
+
 /**
  * Finds the best rendered Preview DOM element corresponding to a 1-based Markdown source line.
  * When `normalizeBlockquote` is true, elements inside a blockquote expand to the outer blockquote (for focus styling).
@@ -59,6 +85,37 @@ export function findPreviewElementForLine(
     }
   }
 
+  // If `targetLine` falls on a blank line inside a multi-line container (e.g. long `<ul>` or `<blockquote>`),
+  // refine to the closest descendant block before `targetLine` instead of jumping up to line 1 of the container.
+  if (
+    bestEl &&
+    minSpan > 0 &&
+    WRAPPER_CONTAINER_TAGS.has(bestEl.tagName) &&
+    (bestEl.tagName !== 'BLOCKQUOTE' || !normalizeBlockquote)
+  ) {
+    const descendants = Array.from(bestEl.querySelectorAll<HTMLElement>('[data-source-line]'));
+    let childMatch: HTMLElement | null = null;
+    let childStart = -1;
+    let childSpan = Infinity;
+
+    for (const child of descendants) {
+      const cStart = parseInt(child.getAttribute('data-source-line') || '0', 10);
+      const cEnd = parseInt(child.getAttribute('data-source-end-line') || String(cStart), 10);
+      const cSpan = cEnd - cStart;
+      if (cStart > 0 && cStart <= targetLine && cSpan < minSpan) {
+        if (cStart > childStart || (cStart === childStart && cSpan < childSpan)) {
+          childStart = cStart;
+          childSpan = cSpan;
+          childMatch = child;
+        }
+      }
+    }
+
+    if (childMatch) {
+      bestEl = childMatch;
+    }
+  }
+
   if (!bestEl && targetLine <= 1) {
     bestEl = candidates[0];
   }
@@ -76,17 +133,19 @@ function buildAnchorForElement(
   el: HTMLElement,
   containerTop: number,
   isCursorAnchor: boolean
-): PreviewScrollAnchor {
+): PreviewScrollAnchor | null {
+  const range = getSourceLineRange(el);
+  if (!range) return null;
   const r = el.getBoundingClientRect();
-  const start = parseInt(el.getAttribute('data-source-line') || '1', 10);
-  const end = parseInt(el.getAttribute('data-source-end-line') || String(start), 10);
+  if (r.width <= 0 && r.height <= 0) return null;
+
   const viewportOffset = r.top - containerTop;
   const fractionInBlock =
     r.height > 0 ? Math.max(0, Math.min(1, (containerTop - r.top) / r.height)) : 0;
 
   return {
-    line: start,
-    endLine: end,
+    line: range.start,
+    endLine: range.end,
     viewportOffset,
     fractionInBlock,
     isCursorAnchor,
@@ -120,8 +179,9 @@ export function capturePreviewAnchor(
     const cursorEl = findPreviewElementForLine(container, activeLine, false);
     if (cursorEl) {
       const r = cursorEl.getBoundingClientRect();
-      if (r.bottom > cRect.top + 8 && r.top < cRect.bottom - 8) {
-        return buildAnchorForElement(cursorEl, cRect.top, true);
+      if (r.height > 0 && r.bottom > cRect.top + 8 && r.top < cRect.bottom - 8) {
+        const anchor = buildAnchorForElement(cursorEl, cRect.top, true);
+        if (anchor) return anchor;
       }
     }
   }
@@ -176,6 +236,7 @@ export function resolvePreviewAnchorScrollTop(
 
   const cRect = container.getBoundingClientRect();
   const r = el.getBoundingClientRect();
+  if (r.width <= 0 && r.height <= 0) return null;
   const elTopInScroll = r.top - cRect.top + container.scrollTop;
   const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
 
@@ -188,6 +249,44 @@ export function resolvePreviewAnchorScrollTop(
   }
 
   return Math.max(0, Math.min(maxScroll, rawTop));
+}
+
+/**
+ * Computes centered `scrollTop` for a rendered Preview element, interpolating linearly
+ * by `activeLine` when a single block (e.g. long fenced code block or multi-line paragraph)
+ * is taller than the viewport.
+ */
+export function computeCenteredPreviewElementScrollTop(
+  container: HTMLElement,
+  targetEl: HTMLElement,
+  activeLine?: number
+): number | null {
+  if (!container || !targetEl || container.clientHeight <= 0) return null;
+
+  const cRect = container.getBoundingClientRect();
+  const r = targetEl.getBoundingClientRect();
+  if (r.width <= 0 && r.height <= 0) return null;
+
+  const elTopInScroll = r.top - cRect.top + container.scrollTop;
+  const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+  const range = getSourceLineRange(targetEl);
+
+  if (
+    range &&
+    range.end > range.start &&
+    typeof activeLine === 'number' &&
+    r.height > container.clientHeight * 0.8
+  ) {
+    const clampedLine = Math.max(range.start, Math.min(range.end, activeLine));
+    const progress = (clampedLine - range.start) / (range.end - range.start);
+    const lineYInScroll = elTopInScroll + progress * r.height;
+    return Math.max(0, Math.min(maxScroll, lineYInScroll - container.clientHeight / 2));
+  }
+
+  return Math.max(
+    0,
+    Math.min(maxScroll, elTopInScroll - Math.max(0, (container.clientHeight - r.height) / 2))
+  );
 }
 
 /**
