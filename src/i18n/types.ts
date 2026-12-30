@@ -421,6 +421,7 @@ export interface TranslationSchema {
     pdfNeedMarkdown: string;
     pdfPreparing: string;
     pdfPrintReady: string;
+    pdfSaved: string;
     pdfFailed: string;
     pdfError: string;
     needMarkdownForConsolidate: string;
@@ -485,8 +486,6 @@ export interface TranslationSchema {
     title: string;
     subtitle: string;
     activeFileLabel: string;
-    fileNameLabel: string;
-    fileNamePlaceholder: string;
     enableHeader: string;
     enableFooter: string;
     leftLabel: string;

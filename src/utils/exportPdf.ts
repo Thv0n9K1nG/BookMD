@@ -71,6 +71,33 @@ export function sanitizePdfFileName(rawName: string): string {
 }
 
 /**
+ * Extracts the file stem (without `.pdf`) from a chosen save path for PDF Title metadata.
+ */
+export function extractPdfTitleFromPath(filePath: string, fallbackTitle = 'Document'): string {
+  const base = (filePath || '').replace(/\\/g, '/').split('/').pop() || '';
+  const withoutExt = base.replace(/\.pdf$/i, '').trim();
+  return withoutExt || sanitizePdfFileName(fallbackTitle) || 'Document';
+}
+
+/**
+ * Resolves the default directory path for opening the PDF Save File dialog next to the active Markdown file.
+ */
+export function resolveDefaultPdfDirectory(relativePath: string, workspacePath?: string): string {
+  const normRel = (relativePath || '').replace(/\\/g, '/');
+  const lastSlash = normRel.lastIndexOf('/');
+  const relDir = lastSlash > 0 ? normRel.slice(0, lastSlash) : '';
+  const isAbsRel = /^[a-zA-Z]:\//.test(normRel) || normRel.startsWith('/') || normRel.startsWith('//');
+
+  if (isAbsRel) {
+    return relDir;
+  }
+
+  const cleanWs = (workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!cleanWs) return relDir;
+  return relDir ? `${cleanWs}/${relDir}` : cleanWs;
+}
+
+/**
  * Extracts a default PDF file name from the first meaningful line of the Markdown document
  * (typically the H1 heading), falling back to the Markdown file name when empty.
  */
@@ -328,7 +355,10 @@ export async function generatePrintHtml(
     : '';
   const todayStr = new Date().toLocaleDateString();
   const effectivePdfTitle =
-    sanitizePdfFileName(pdfDocumentTitle || '') || title || docRelativePath || 'Document';
+    (pdfDocumentTitle ? pdfDocumentTitle.trim().replace(/\.pdf$/i, '') : '') ||
+    title ||
+    docRelativePath ||
+    'Document';
   const pageRuleCss = buildPagedHeaderFooterCss(pdfConfig, {
     title: title || docRelativePath,
     date: todayStr,
@@ -389,22 +419,20 @@ export async function generatePrintHtml(
       text-decoration: underline;
     }
     code {
-      font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
-      font-size: 0.88em;
-      font-weight: 500;
+      font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
+      font-size: 0.9em;
       background: #f1f5f9 !important;
-      color: #0f172a !important;
-      padding: 1.5pt 4pt;
-      border-radius: 3pt;
-      border: 0.5pt solid #cbd5e1;
+      color: #4338ca !important;
+      padding: 2px 5px;
+      border-radius: 4px;
+      border: 1px solid #e2e8f0;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
     pre {
       background: #f8fafc !important;
       color: #0f172a !important;
-      border: 0.75pt solid #cbd5e1 !important;
-      border-left: 3pt solid #4f46e5 !important;
+      border: 1px solid #cbd5e1 !important;
       padding: 10pt 12pt !important;
       border-radius: 5pt !important;
       font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace !important;

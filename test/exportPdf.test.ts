@@ -3,11 +3,13 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   DEFAULT_PDF_EXPORT_CONFIG,
   extractDefaultPdfTitle,
+  extractPdfTitleFromPath,
   formatPdfTemplatePreview,
   templateToCssContent,
   buildPagedHeaderFooterCss,
   generatePrintHtml,
   printHtmlViaIframe,
+  resolveDefaultPdfDirectory,
   sanitizePdfFileName,
 } from '../src/utils/exportPdf';
 
@@ -143,8 +145,29 @@ describe('PDF Export Header & Footer Utilities', () => {
     expect(html).toContain('Hello World');
     expect(html).toContain('background: #f8fafc !important;');
     expect(html).toContain('color: #0f172a !important;');
+    expect(html).toContain('color: #4338ca !important;');
+    expect(html).toContain('border: 1px solid #e2e8f0;');
+    expect(html).not.toContain('border-left: 3pt solid #4f46e5');
     expect(html).toContain('-webkit-print-color-adjust: exact !important;');
     expect(html).toContain('word-break: normal !important;');
+  });
+
+  it('extracts PDF title without extension and resolves default save directory', () => {
+    expect(extractPdfTitleFromPath('C:\\Docs\\Hệ thống Cảnh báo Sớm.pdf')).toBe(
+      'Hệ thống Cảnh báo Sớm'
+    );
+    expect(extractPdfTitleFromPath('/tmp/report.v2.PDF')).toBe('report.v2');
+    expect(extractPdfTitleFromPath('', 'Fallback Title')).toBe('Fallback Title');
+
+    expect(resolveDefaultPdfDirectory('notes/lab1.md', 'C:\\Users\\demo\\Workspace')).toBe(
+      'C:/Users/demo/Workspace/notes'
+    );
+    expect(resolveDefaultPdfDirectory('README.md', 'C:/Users/demo/Workspace/')).toBe(
+      'C:/Users/demo/Workspace'
+    );
+    expect(resolveDefaultPdfDirectory('C:\\Standalone\\doc.md', undefined)).toBe(
+      'C:/Standalone'
+    );
   });
 
   it('extracts default PDF title from first line / H1 and falls back cleanly', () => {

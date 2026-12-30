@@ -26,6 +26,8 @@ import {
   renameImagesForDocument,
   selectWorkspaceFolder,
   selectSingleFile,
+  promptSavePdfPath,
+  printHtmlToPdf,
   getCliLaunchPath,
   resolvePathTarget,
   isTauri,
@@ -58,9 +60,10 @@ import { CloseIcon, FolderOpenIcon } from './components/common/Icons';
 import {
   DEFAULT_PDF_EXPORT_CONFIG,
   extractDefaultPdfTitle,
+  extractPdfTitleFromPath,
   generatePrintHtml,
   printHtmlViaIframe,
-  sanitizePdfFileName,
+  resolveDefaultPdfDirectory,
 } from './utils/exportPdf';
 import {
   getKeybinding,
@@ -1040,9 +1043,10 @@ export const App: React.FC = () => {
     setIsExportPdfOpen(true);
   }, [addToast, t]);
 
-  // Execute PDF Print/Export with customized header, footer, and PDF title/filename
+  // Execute PDF export: open native Save dialog on Tauri with default name from first line/H1,
+  // then render directly to PDF via WebView2 PrintToPdf with PDF title = saved filename (without .pdf).
   const handleExecuteExportPdf = useCallback(
-    async (pdfConfig: import('./types').PdfExportConfig, pdfFileName?: string) => {
+    async (pdfConfig: import('./types').PdfExportConfig) => {
       if (isExportingPdfRef.current) return;
       const currentTab = tabsRef.current.find((t) => t.relativePath === activePathRef.current);
       if (!currentTab) {
@@ -1050,35 +1054,77 @@ export const App: React.FC = () => {
         return;
       }
 
-      const effectivePdfTitle =
-        sanitizePdfFileName(pdfFileName || '') ||
-        extractDefaultPdfTitle(currentTab.content, currentTab.name);
+      const defaultTitle = extractDefaultPdfTitle(currentTab.content, currentTab.name);
 
       setSettings((prev) => ({ ...prev, pdfConfig }));
       isExportingPdfRef.current = true;
       setIsExportingPdf(true);
 
       try {
-        addToast(t('toasts.pdfPreparing'), 'info');
-        const fullHtml = await generatePrintHtml(
-          currentTab.name,
-          currentTab.content,
-          currentTab.relativePath,
-          workspace?.path,
-          pdfConfig,
-          effectivePdfTitle
-        );
+        if (isTauri) {
+          const defaultDir = resolveDefaultPdfDirectory(currentTab.relativePath, workspace?.path);
+          const chosenPath = await promptSavePdfPath(defaultTitle, defaultDir);
+          if (!chosenPath) {
+            return;
+          }
 
-        setIsExportPdfOpen(false);
-        const success = await printHtmlViaIframe(fullHtml, effectivePdfTitle);
-        if (success) {
-          addToast(t('toasts.pdfPrintReady'), 'success');
+          const targetPdfPath = /\.pdf$/i.test(chosenPath) ? chosenPath : `${chosenPath}.pdf`;
+          const pdfTitle = extractPdfTitleFromPath(targetPdfPath, defaultTitle);
+
+          addToast(t('toasts.pdfPreparing'), 'info');
+          const fullHtml = await generatePrintHtml(
+            currentTab.name,
+            currentTab.content,
+            currentTab.relativePath,
+            workspace?.path,
+            pdfConfig,
+            pdfTitle
+          );
+
+          const hasHeader = Boolean(
+            pdfConfig.enableHeader &&
+              [pdfConfig.headerLeft, pdfConfig.headerCenter, pdfConfig.headerRight].some((s) =>
+                Boolean(s && s.trim())
+              )
+          );
+          const hasFooter = Boolean(
+            pdfConfig.enableFooter &&
+              [pdfConfig.footerLeft, pdfConfig.footerCenter, pdfConfig.footerRight].some((s) =>
+                Boolean(s && s.trim())
+              )
+          );
+          const marginTopIn = (hasHeader ? 22.0 : 18.0) / 25.4;
+          const marginBottomIn = (hasFooter ? 22.0 : 18.0) / 25.4;
+
+          await printHtmlToPdf(fullHtml, targetPdfPath, pdfTitle, marginTopIn, marginBottomIn);
+          setIsExportPdfOpen(false);
+          const savedName = targetPdfPath.replace(/\\/g, '/').split('/').pop() || `${pdfTitle}.pdf`;
+          addToast(t('toasts.pdfSaved', { name: savedName }), 'success');
         } else {
-          addToast(t('toasts.pdfFailed'), 'error');
+          addToast(t('toasts.pdfPreparing'), 'info');
+          const fullHtml = await generatePrintHtml(
+            currentTab.name,
+            currentTab.content,
+            currentTab.relativePath,
+            workspace?.path,
+            pdfConfig,
+            defaultTitle
+          );
+
+          setIsExportPdfOpen(false);
+          const success = await printHtmlViaIframe(fullHtml, defaultTitle);
+          if (success) {
+            addToast(t('toasts.pdfPrintReady'), 'success');
+          } else {
+            addToast(t('toasts.pdfFailed'), 'error');
+          }
         }
       } catch (err: any) {
         console.error('Export PDF error:', err);
-        addToast(t('toasts.pdfError', { error: err?.message || 'Error' }), 'error');
+        addToast(
+          t('toasts.pdfError', { error: typeof err === 'string' ? err : err?.message || 'Error' }),
+          'error'
+        );
       } finally {
         setIsExportingPdf(false);
         setTimeout(() => {
@@ -1681,7 +1727,6 @@ export const App: React.FC = () => {
       <ExportPdfModal
         isOpen={isExportPdfOpen}
         docName={activeTab?.name || ''}
-        docContent={activeTab?.content || ''}
         workspaceName={workspace?.name}
         config={settings.pdfConfig || DEFAULT_PDF_EXPORT_CONFIG}
         isExporting={isExportingPdf}

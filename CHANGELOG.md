@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-30
+
+### Fixed & Improved
+- **Restored Clean PDF Export Modal (`src/components/Export/ExportPdfModal.tsx`, `src/i18n/*`)**:
+  - Removed the extra PDF file name input field inside the modal, restoring the clean header/footer/guide layout.
+- **Native Windows Save Dialog Pre-Fill & Exact PDF Title (`src-tauri/src/export.rs`, `src-tauri/src/lib.rs`, `src/services/ipc.ts`, `src/utils/exportPdf.ts`, `src/App.tsx`)**:
+  - Opening Export PDF on Tauri desktop now opens the native Windows Save File dialog pre-populated with `<First line / Heading 1>.pdf` in the active Markdown document's folder (`resolveDefaultPdfDirectory`), then renders directly via a hidden WebView2 `PrintToPdf` window (`print_html_to_pdf`) without a second browser print prompt.
+  - Sets the PDF document `<title>` metadata from the saved file name without `.pdf` (`extractPdfTitleFromPath`), so PDF viewers display the exported filename stem instead of `"BookMD - Technical Markdown Workspace"`.
+- **Restored Inline Code Pill & Removed Left Purple Stripe on Fenced Codeblocks (`src/utils/exportPdf.ts`, `src/styles/index.css`, `src-tauri/src/export.rs`)**:
+  - Restored inline `` `code` `` pill styling (`#4338ca` text on `#f1f5f9` background, `1px solid #e2e8f0` border, `2px 5px` padding, `4px` radius).
+  - Removed the `3pt solid #4f46e5` left accent border on fenced `<pre>` codeblocks while retaining crisp `#0f172a` text on `#f8fafc` surface and `1px solid #cbd5e1` uniform border.
+- **Automated Tests (`test/exportPdf.test.ts`, `src-tauri/src/export.rs`)**:
+  - Added tests for `extractPdfTitleFromPath`, `resolveDefaultPdfDirectory`, restored inline code / borderless-stripe `<pre>` print styles, `TempHtmlGuard` RAII cleanup, `file_path_to_url`, and `clamp_print_margin_in`.
+
 ## [0.4.0] - 2026-12-30
 
 ### Improved & Added

@@ -215,6 +215,26 @@ fn export_pdf(
     export::export_pdf(&ws, &markdown_file, &html_content, &destination).map_err(String::from)
 }
 
+#[tauri::command]
+async fn print_html_to_pdf(
+    app_handle: tauri::AppHandle,
+    html_content: String,
+    destination: String,
+    title: String,
+    margin_top_in: Option<f64>,
+    margin_bottom_in: Option<f64>,
+) -> Result<String, String> {
+    export::print_html_to_pdf(
+        app_handle,
+        html_content,
+        destination,
+        title,
+        margin_top_in,
+        margin_bottom_in,
+    )
+    .await
+}
+
 // ─── Backup Commands ────────────────────────────────────────────
 
 #[tauri::command]
@@ -361,6 +381,7 @@ pub fn run() {
             image_consolidate_execute,
             image_fetch_svg,
             export_pdf,
+            print_html_to_pdf,
             backup_copy,
             get_cli_launch_path,
             resolve_path_target,

@@ -1,3 +1,22 @@
+# Release Notes — BookMD v0.4.1
+
+**BookMD v0.4.1** refines **PDF Export** with native Windows Save dialog filename pre-fill, automatic PDF title metadata matching the saved filename, restored inline code pill styling, and clean uniform-border codeblocks.
+
+---
+
+## 🎯 Fixes & Improvements
+
+### 1. Restored PDF Export Popup + Native Windows Save Dialog Pre-Fill
+- **Clean Export Modal**: Removed the extra PDF file name field from the Export PDF modal, restoring the classic header, footer, live preview, and guide layout.
+- **Default File Name Right in Windows Save Dialog**: Clicking **Export PDF** now opens Windows Save As pre-filled with `<First line / Heading 1>.pdf` (highlighted for immediate editing or pressing Save) in the active file's directory, then exports directly via WebView2 `PrintToPdf`.
+- **PDF Title Matches Saved Filename**: Automatically embeds the chosen filename **without `.pdf`** as the PDF document title metadata (`/Title`), replacing `"BookMD - Technical Markdown Workspace"`.
+
+### 2. Code & Inline Code Styling Polish
+- **Restored Inline Code (`` `code` ``)**: Restored crisp indigo `#4338ca` inline code pills on `#f1f5f9` with a subtle `1px solid #e2e8f0` border.
+- **Clean Codeblocks (```` ``` ````)**: Removed the left purple stripe from fenced code blocks, leaving a uniform `1px solid #cbd5e1` border around high-contrast `#0f172a` text on `#f8fafc`.
+
+---
+
 # Release Notes — BookMD v0.4.0
 
 **BookMD v0.4.0** upgrades **PDF Export** with razor-sharp, high-contrast codeblocks modeled after GitHub/Typora/Notion PDF output, proper PDF document title metadata, and an auto-selected default PDF filename derived from your document's first line.

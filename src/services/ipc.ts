@@ -422,12 +422,18 @@ export async function exportPdf(
   return destination;
 }
 
-export async function promptSavePdfPath(defaultName: string): Promise<string | null> {
+export async function promptSavePdfPath(defaultName: string, defaultDir?: string): Promise<string | null> {
+  const cleanName = defaultName.trim().replace(/\.pdf$/i, '') || 'Document';
+  const fileNameWithExt = `${cleanName}.pdf`;
+  const cleanDir = defaultDir ? defaultDir.replace(/[\\/]+$/, '') : '';
+  const sep = cleanDir.includes('\\') ? '\\' : '/';
+  const initialPath = cleanDir ? `${cleanDir}${sep}${fileNameWithExt}` : fileNameWithExt;
+
   const lang = getStoredLanguage();
   if (isTauri) {
     try {
       const selected = await saveDialog({
-        defaultPath: defaultName.replace(/\.md$/i, '') + '.pdf',
+        defaultPath: initialPath,
         filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
       });
       return selected;
@@ -435,7 +441,29 @@ export async function promptSavePdfPath(defaultName: string): Promise<string | n
       console.warn('Save dialog error:', e);
     }
   }
-  return prompt(translate(lang, 'ipc.exportPdfPrompt'), defaultName.replace(/\.md$/i, '') + '.pdf');
+  return prompt(translate(lang, 'ipc.exportPdfPrompt'), fileNameWithExt);
+}
+
+export async function printHtmlToPdf(
+  htmlContent: string,
+  destination: string,
+  title: string,
+  marginTopIn?: number,
+  marginBottomIn?: number
+): Promise<string> {
+  if (isTauri) {
+    return await invoke<string>('print_html_to_pdf', {
+      htmlContent,
+      html_content: htmlContent,
+      destination,
+      title,
+      marginTopIn: marginTopIn ?? null,
+      margin_top_in: marginTopIn ?? null,
+      marginBottomIn: marginBottomIn ?? null,
+      margin_bottom_in: marginBottomIn ?? null,
+    });
+  }
+  return destination;
 }
 
 export async function selectFolderDialog(title?: string): Promise<string | null> {
