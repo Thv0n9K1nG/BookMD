@@ -121,6 +121,8 @@ export interface KeybindingDef {
 
 export type KeybindingsMap = Record<string, string>;
 
+export type SvgPasteMode = 'png' | 'svg' | 'text';
+
 export interface PdfExportConfig {
   enableHeader: boolean;
   headerLeft: string;
@@ -140,6 +142,7 @@ export interface Settings {
   imageDir: string;
   imageNamingBaseDir?: string; // Thư mục bắt đầu đặt tên ảnh (mặc định: workspace root)
   imageReferenceType?: ImageReferenceType; // 'relative' (mặc định) | 'absolute'
+  svgPasteMode?: SvgPasteMode; // 'png' (mặc định) | 'svg' (lưu .svg & chèn link) | 'text' (giữ nguyên text)
   theme: Theme;
   fontSize: number;
   autoSave: boolean;

@@ -86,6 +86,7 @@ export const App: React.FC = () => {
       imageDir: 'images',
       imageNamingBaseDir: '',
       imageReferenceType: 'relative',
+      svgPasteMode: 'png',
       theme: 'dark',
       fontSize: 14,
       autoSave: false,
@@ -1670,6 +1671,15 @@ export const App: React.FC = () => {
                 : t('toasts.refSyntaxAbsoluteToast'),
               'success'
             );
+          }
+          if (newSettings.svgPasteMode !== undefined) {
+            const toastKey =
+              newSettings.svgPasteMode === 'svg'
+                ? 'toasts.svgModeSvgToast'
+                : newSettings.svgPasteMode === 'text'
+                ? 'toasts.svgModeTextToast'
+                : 'toasts.svgModePngToast';
+            addToast(t(toastKey), 'success');
           }
           if (newSettings.keybindings !== undefined) {
             addToast(t('toasts.keybindingsSaved'), 'success');

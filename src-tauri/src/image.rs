@@ -261,28 +261,35 @@ fn next_image_index(image_dir: &Path, name_prefix: &str) -> u32 {
 fn decode_image_data(data: &str) -> Result<(Vec<u8>, String), AppError> {
     let engine = base64::engine::general_purpose::STANDARD;
 
-    // Handle data URI format: data:image/png;base64,xxxxx
+    // Handle data URI format: data:image/png;base64,xxxxx or data:image/svg+xml;...
     if data.starts_with("data:") {
         let parts: Vec<&str> = data.splitn(2, ',').collect();
         if parts.len() != 2 {
             return Err(AppError::InvalidPath("Invalid image data URI".to_string()));
         }
-        let meta = parts[0]; // data:image/png;base64
-        let b64 = parts[1];
+        let meta = parts[0]; // e.g. data:image/png;base64
+        let payload = parts[1];
 
-        let extension = if meta.contains("image/png") {
+        let meta_lower = meta.to_ascii_lowercase();
+        let extension = if meta_lower.contains("image/png") {
             "png"
-        } else if meta.contains("image/jpeg") || meta.contains("image/jpg") {
+        } else if meta_lower.contains("image/jpeg") || meta_lower.contains("image/jpg") {
             "jpg"
-        } else if meta.contains("image/webp") {
+        } else if meta_lower.contains("image/webp") {
             "webp"
-        } else if meta.contains("image/gif") {
+        } else if meta_lower.contains("image/gif") {
             "gif"
+        } else if meta_lower.contains("image/svg+xml") {
+            "svg"
         } else {
             "png" // fallback
         };
 
-        let bytes = engine.decode(b64).map_err(|e| AppError::InvalidPath(e.to_string()))?;
+        if extension == "svg" && !meta_lower.contains(";base64") {
+            return Ok((payload.as_bytes().to_vec(), "svg".to_string()));
+        }
+
+        let bytes = engine.decode(payload).map_err(|e| AppError::InvalidPath(e.to_string()))?;
         Ok((bytes, extension.to_string()))
     } else {
         // Raw base64, assume PNG
@@ -1085,6 +1092,43 @@ mod tests {
         let (bytes2, ext2) = decode_image_data(&data_uri).unwrap();
         assert_eq!(ext2, "png");
         assert_eq!(bytes, bytes2);
+
+        let svg_raw = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>"#;
+        let svg_b64 = base64::engine::general_purpose::STANDARD.encode(svg_raw.as_bytes());
+        let svg_uri = format!("data:image/svg+xml;base64,{}", svg_b64);
+        let (svg_bytes, svg_ext) = decode_image_data(&svg_uri).unwrap();
+        assert_eq!(svg_ext, "svg");
+        assert_eq!(String::from_utf8(svg_bytes).unwrap(), svg_raw);
+    }
+
+    #[test]
+    fn test_save_svg_image_preserves_extension_and_reads_data_uri() {
+        let temp_dir = std::env::temp_dir().join(format!("bookmd_svg_test_{}", uuid::Uuid::new_v4()));
+        let ws_str = temp_dir.to_str().unwrap();
+
+        let svg_raw = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80"><text x="10" y="40">Hello SVG</text></svg>"#;
+        let svg_b64 = base64::engine::general_purpose::STANDARD.encode(svg_raw.as_bytes());
+        let svg_uri = format!("data:image/svg+xml;base64,{}", svg_b64);
+
+        let res = save_image(
+            ws_str,
+            "docs/note.md",
+            &svg_uri,
+            Some(ImageSaveOptions {
+                image_dir: Some("img".to_string()),
+                naming_base_dir: None,
+                reference_type: None,
+            }),
+        )
+        .unwrap();
+
+        assert!(res.filename.ends_with(".svg"), "expected .svg filename, got {}", res.filename);
+        assert_eq!(fs::read_to_string(&res.path).unwrap(), svg_raw);
+
+        let read_back = read_image_data_uri(ws_str, "docs/note.md", &res.doc_relative_path).unwrap();
+        assert!(read_back.starts_with("data:image/svg+xml;base64,"));
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 
     #[test]

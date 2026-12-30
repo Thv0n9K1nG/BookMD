@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   isSvgUrl,
   isRawSvgString,
+  encodeSvgDataUri,
   decodeSvgDataUri,
   isStandaloneImageHtml,
   hasSvgInClipboard,
@@ -10,6 +11,8 @@ import {
   extractSvgFromClipboard,
   parseSvgLengthToPx,
   computeSvgRenderDimensions,
+  sanitizeSvgForRasterization,
+  prepareSvgFilePayload,
 } from '../src/utils/svgPaste';
 
 // Mock ipc fetchSvgText
@@ -240,6 +243,76 @@ describe('SVG Paste Utility', () => {
       expect(dims.displayHeight).toBe(400);
       expect(dims.rasterWidth).toBe(1800);
       expect(dims.rasterHeight).toBe(1200);
+    });
+  });
+
+  describe('foreignObject SVG sanitization, UTF-8 encoding & SVG file payload', () => {
+    const foreignObjectSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 440" width="900" height="440">
+      <foreignObject x="0" y="0" width="100%" height="100%">
+        <html xmlns="http://www.w3.org/1999/xhtml">
+          <head><meta charset="UTF-8"/><link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono" rel="stylesheet"/><style>.t{color:#2d7a06;}</style></head>
+          <body><div class="t">WIRELESS SPECTRUM 🏷️ 📱 🔵 📡</div></body>
+        </html>
+      </foreignObject>
+    </svg>`;
+
+    it('encodes and decodes UTF-8 SVG XML with emojis losslessly via Data URI', () => {
+      const uri = encodeSvgDataUri(foreignObjectSvg);
+      expect(uri.startsWith('data:image/svg+xml;base64,')).toBe(true);
+      expect(decodeSvgDataUri(uri)).toBe(foreignObjectSvg);
+    });
+
+    it('strips external stylesheet links while scaling foreignObject SVG for HiDPI PNG rasterization', () => {
+      const { sanitizedSvgXml, displayWidth, displayHeight, rasterWidth, rasterHeight } =
+        sanitizeSvgForRasterization(foreignObjectSvg);
+
+      expect(displayWidth).toBe(900);
+      expect(displayHeight).toBe(440);
+      expect(rasterWidth).toBe(2700);
+      expect(rasterHeight).toBe(1320);
+      expect(sanitizedSvgXml).not.toContain('fonts.googleapis.com');
+      expect(sanitizedSvgXml).toContain('<foreignObject');
+      expect(sanitizedSvgXml).toContain('WIRELESS SPECTRUM 🏷️ 📱 🔵 📡');
+    });
+
+    it('prepares standalone .svg file payload preserving full SVG content and logical dimensions', () => {
+      const { dataUri, displayWidth, displayHeight } = prepareSvgFilePayload(foreignObjectSvg);
+
+      expect(dataUri.startsWith('data:image/svg+xml;base64,')).toBe(true);
+      expect(displayWidth).toBe(900);
+      expect(displayHeight).toBe(440);
+      const decoded = decodeSvgDataUri(dataUri);
+      expect(decoded).toContain('<foreignObject');
+      expect(decoded).toContain('WIRELESS SPECTRUM');
+    });
+
+    it('snapshots clipboard payloads synchronously before any async operations', async () => {
+      let cleared = false;
+      const asyncSensitiveClipboard = {
+        items: [
+          {
+            type: 'image/png',
+            kind: 'file',
+            getAsFile: () =>
+              cleared
+                ? null
+                : ({
+                    name: 'ignored.svg',
+                    text: async () => {
+                      cleared = true;
+                      return 'not an svg';
+                    },
+                  } as unknown as File),
+          },
+        ],
+        getData: (fmt: string) => {
+          if (cleared) return '';
+          return fmt === 'text/plain' ? foreignObjectSvg : '';
+        },
+      } as unknown as DataTransfer;
+
+      const extracted = await extractSvgFromClipboard(asyncSensitiveClipboard);
+      expect(extracted).toBe(foreignObjectSvg.trim());
     });
   });
 });

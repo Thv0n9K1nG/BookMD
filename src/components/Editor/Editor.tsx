@@ -39,6 +39,8 @@ import {
   hasSvgInClipboard,
   extractSvgFromClipboard,
   convertSvgXmlToPngBase64,
+  prepareSvgFilePayload,
+  isRawSvgString,
 } from '../../utils/svgPaste';
 import {
   getFileSessionState,
@@ -395,6 +397,52 @@ export const Editor: React.FC<EditorProps> = ({
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const saveAndInsertImage = async (
+      view: EditorView,
+      dataUri: string,
+      naturalWidth: number | null,
+      toastKey: 'editor.svgConverted' | 'editor.svgSaved' | 'editor.imageSaved'
+    ) => {
+      // Read image settings directly from settingsRef to avoid stale closures
+      const currentImageDir = settingsRef.current.imageDir;
+      const currentNamingBaseDir = settingsRef.current.imageNamingBaseDir;
+      const currentReferenceType = settingsRef.current.imageReferenceType || 'relative';
+
+      const res = await saveImage(relativePath, dataUri, {
+        imageDir: currentImageDir,
+        namingBaseDir: currentNamingBaseDir,
+        referenceType: currentReferenceType,
+      });
+
+      if (naturalWidth) {
+        cacheImageWidth(res.relativePath, naturalWidth);
+      }
+
+      // Insert HTML <img> tag: if referenceType is 'absolute', use full path, otherwise use docRelativePath
+      const refSrc =
+        currentReferenceType === 'absolute'
+          ? res.path.replace(/\\/g, '/')
+          : (res.docRelativePath || res.relativePath);
+
+      const currentView = viewRef.current || view;
+      const selection = currentView.state.selection.main;
+      const refText = buildImageHtmlTag(refSrc, '', '', naturalWidth);
+
+      currentView.dispatch({
+        changes: {
+          from: selection.from,
+          to: selection.to,
+          insert: refText,
+        },
+        selection: { anchor: selection.from + refText.length },
+      });
+
+      onToastRef.current?.(tRef.current(toastKey, { filename: res.filename }), 'success');
+
+      // Notify parent to refresh the workspace file tree and auto-expand the image folder
+      onImagePastedRef.current?.(res.relativePath);
+    };
+
     // Paste handler for automatic image management
     const pasteHandler = EditorView.domEventHandlers({
       paste: (event, view) => {
@@ -403,6 +451,47 @@ export const Editor: React.FC<EditorProps> = ({
 
         // 1. Check if clipboard contains an SVG image (inline <svg>, HTML <img src="...svg">, or SVG file)
         if (hasSvgInClipboard(clipboardData)) {
+          const svgMode = settingsRef.current.svgPasteMode || 'png';
+
+          // Mode 3 ('text'): Keep raw SVG XML (native paste for text/plain, fetch/extract XML otherwise)
+          if (svgMode === 'text') {
+            const plainText = clipboardData.getData('text/plain');
+            if (plainText && isRawSvgString(plainText)) {
+              return false;
+            }
+
+            event.preventDefault();
+            onToastRef.current?.(tRef.current('editor.svgDownloading'), 'info');
+
+            extractSvgFromClipboard(clipboardData)
+              .then((svgXml) => {
+                if (!svgXml) {
+                  onToastRef.current?.(tRef.current('editor.svgExtractError'), 'error');
+                  return;
+                }
+                const currentView = viewRef.current || view;
+                const selection = currentView.state.selection.main;
+                currentView.dispatch({
+                  changes: {
+                    from: selection.from,
+                    to: selection.to,
+                    insert: svgXml,
+                  },
+                  selection: { anchor: selection.from + svgXml.length },
+                  userEvent: 'input.paste',
+                });
+                onToastRef.current?.(tRef.current('editor.svgTextPasted'), 'success');
+              })
+              .catch((err: any) => {
+                console.error('SVG text paste error:', err);
+                onToastRef.current?.(
+                  tRef.current('editor.svgError', { error: err?.message || err }),
+                  'error'
+                );
+              });
+            return true;
+          }
+
           event.preventDefault();
 
           // Provide immediate user feedback so editor does not appear frozen while fetching
@@ -415,45 +504,13 @@ export const Editor: React.FC<EditorProps> = ({
             }
 
             try {
-              const { base64, naturalWidth } = await convertSvgXmlToPngBase64(svgXml);
-
-              // Read image settings directly from settingsRef to avoid stale closures
-              const currentImageDir = settingsRef.current.imageDir;
-              const currentNamingBaseDir = settingsRef.current.imageNamingBaseDir;
-              const currentReferenceType = settingsRef.current.imageReferenceType || 'relative';
-
-              const res = await saveImage(relativePath, base64, {
-                imageDir: currentImageDir,
-                namingBaseDir: currentNamingBaseDir,
-                referenceType: currentReferenceType,
-              });
-
-              if (naturalWidth) {
-                cacheImageWidth(res.relativePath, naturalWidth);
+              if (svgMode === 'svg') {
+                const { dataUri, displayWidth } = prepareSvgFilePayload(svgXml);
+                await saveAndInsertImage(view, dataUri, displayWidth, 'editor.svgSaved');
+              } else {
+                const { base64, naturalWidth } = await convertSvgXmlToPngBase64(svgXml);
+                await saveAndInsertImage(view, base64, naturalWidth, 'editor.svgConverted');
               }
-
-              // Insert HTML <img> tag: if referenceType is 'absolute', use full path, otherwise use docRelativePath
-              const refSrc =
-                currentReferenceType === 'absolute'
-                  ? res.path.replace(/\\/g, '/')
-                  : (res.docRelativePath || res.relativePath);
-
-              const selection = view.state.selection.main;
-              const refText = buildImageHtmlTag(refSrc, '', '', naturalWidth);
-
-              view.dispatch({
-                changes: {
-                  from: selection.from,
-                  to: selection.to,
-                  insert: refText,
-                },
-                selection: { anchor: selection.from + refText.length },
-              });
-
-              onToastRef.current?.(tRef.current('editor.svgConverted', { filename: res.filename }), 'success');
-
-              // Notify parent to refresh the workspace file tree and auto-expand the image folder
-              onImagePastedRef.current?.(res.relativePath);
             } catch (err: any) {
               console.error('SVG paste convert error:', err);
               onToastRef.current?.(tRef.current('editor.svgError', { error: err?.message || err }), 'error');
@@ -476,44 +533,8 @@ export const Editor: React.FC<EditorProps> = ({
               getImageNaturalWidth(blobUrl).then(async (naturalWidth) => {
                 URL.revokeObjectURL(blobUrl);
                 try {
-                  // Read image settings directly from settingsRef to avoid stale closures
-                  const currentImageDir = settingsRef.current.imageDir;
-                  const currentNamingBaseDir = settingsRef.current.imageNamingBaseDir;
-                  const currentReferenceType = settingsRef.current.imageReferenceType || 'relative';
-
                   const base64 = await fileToBase64(file);
-                  const res = await saveImage(relativePath, base64, {
-                    imageDir: currentImageDir,
-                    namingBaseDir: currentNamingBaseDir,
-                    referenceType: currentReferenceType,
-                  });
-
-                  if (naturalWidth) {
-                    cacheImageWidth(res.relativePath, naturalWidth);
-                  }
-
-                  // Insert HTML <img> tag: if referenceType is 'absolute', use full path, otherwise use docRelativePath
-                  const refSrc =
-                    currentReferenceType === 'absolute'
-                      ? res.path.replace(/\\/g, '/')
-                      : (res.docRelativePath || res.relativePath);
-
-                  const selection = view.state.selection.main;
-                  const refText = buildImageHtmlTag(refSrc, '', '', naturalWidth);
-
-                  view.dispatch({
-                    changes: {
-                      from: selection.from,
-                      to: selection.to,
-                      insert: refText,
-                    },
-                    selection: { anchor: selection.from + refText.length },
-                  });
-
-                  onToastRef.current?.(tRef.current('editor.imageSaved', { filename: res.filename }), 'success');
-
-                  // Notify parent to refresh the workspace file tree and auto-expand the image folder
-                  onImagePastedRef.current?.(res.relativePath);
+                  await saveAndInsertImage(view, base64, naturalWidth, 'editor.imageSaved');
                 } catch (err: any) {
                   console.error('Save image error:', err);
                   onToastRef.current?.(tRef.current('editor.imageError', { error: err?.message || err }), 'error');

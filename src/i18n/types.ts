@@ -215,6 +215,13 @@ export interface TranslationSchema {
     refSyntaxAbsolute: string;
     refSyntaxRelativeHint: string;
     refSyntaxAbsoluteHint: string;
+    svgPasteModeLabel: string;
+    svgModePng: string;
+    svgModeSvg: string;
+    svgModeText: string;
+    svgModePngHint: string;
+    svgModeSvgHint: string;
+    svgModeTextHint: string;
     kbSearchPlaceholder: string;
     kbResetAll: string;
     kbResetAllTitle: string;
@@ -397,6 +404,8 @@ export interface TranslationSchema {
     svgDownloading: string;
     svgExtractError: string;
     svgConverted: string;
+    svgSaved: string;
+    svgTextPasted: string;
     svgError: string;
     imageSaved: string;
     imageError: string;
@@ -430,6 +439,9 @@ export interface TranslationSchema {
     namingBaseResetToast: string;
     refSyntaxRelativeToast: string;
     refSyntaxAbsoluteToast: string;
+    svgModePngToast: string;
+    svgModeSvgToast: string;
+    svgModeTextToast: string;
     keybindingsSaved: string;
     folderCreated: string;
     folderCreateError: string;

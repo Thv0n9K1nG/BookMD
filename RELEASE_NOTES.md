@@ -1,3 +1,21 @@
+# Release Notes — BookMD v0.5.0
+
+**BookMD v0.5.0** fixes the Chromium/WebView2 canvas tainting failure on `<foreignObject>` SVG diagrams and introduces **3 configurable SVG paste modes** in Settings.
+
+---
+
+## 🎯 Fixes & New Features
+
+### 1. Fixed `Tainted canvases may not be exported` on TryHackMe `<foreignObject>` SVGs
+- **Root-Cause Fix**: Modern SVG diagrams built with `<foreignObject>` (embedded XHTML + CSS + emojis) triggered Chromium/WebView2 canvas tainting when loaded via `blob:` URLs. BookMD now encodes rasterization sources as UTF-8 `data:image/svg+xml;base64,...` URIs and strips external HTTP `<link>` tags, so converting both copied web images and raw XML SVGs to HiDPI PNG works reliably.
+
+### 2. Configurable 3-Mode SVG Paste Handling (**Settings → Image Handling**)
+- **1. Convert SVG to `.png` image (Default)**: Automatically renders crisp HiDPI PNGs and inserts standard image references.
+- **2. Save as `.svg` file & insert image link**: Saves original vector `<svg>` files directly with `.svg` extensions following your configured image directory, naming prefix, and relative/absolute reference rules.
+- **3. No conversion — keep raw `<svg>` text**: Inserts raw `<svg>...</svg>` XML verbatim into the Markdown editor (fetching the XML text automatically if copied as an image element from a web browser).
+
+---
+
 # Release Notes — BookMD v0.4.1
 
 **BookMD v0.4.1** refines **PDF Export** with native Windows Save dialog filename pre-fill, automatic PDF title metadata matching the saved filename, restored inline code pill styling, and clean uniform-border codeblocks.

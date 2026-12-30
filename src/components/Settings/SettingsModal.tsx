@@ -453,6 +453,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     : t('settings.refSyntaxRelativeHint')}
                 </span>
               </div>
+
+              {/* Option 4: SVG Paste Handling */}
+              <div className="settings-group">
+                <label className="settings-label" style={{ fontWeight: 600 }}>
+                  {t('settings.svgPasteModeLabel')}
+                </label>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px' }}>
+                    <input
+                      type="radio"
+                      name="svgPasteMode"
+                      value="png"
+                      checked={settings.svgPasteMode !== 'svg' && settings.svgPasteMode !== 'text'}
+                      onChange={() => onUpdateSettings({ svgPasteMode: 'png' })}
+                    />
+                    <span><strong>{t('settings.svgModePng')}</strong></span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px' }}>
+                    <input
+                      type="radio"
+                      name="svgPasteMode"
+                      value="svg"
+                      checked={settings.svgPasteMode === 'svg'}
+                      onChange={() => onUpdateSettings({ svgPasteMode: 'svg' })}
+                    />
+                    <span><strong>{t('settings.svgModeSvg')}</strong></span>
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px' }}>
+                    <input
+                      type="radio"
+                      name="svgPasteMode"
+                      value="text"
+                      checked={settings.svgPasteMode === 'text'}
+                      onChange={() => onUpdateSettings({ svgPasteMode: 'text' })}
+                    />
+                    <span><strong>{t('settings.svgModeText')}</strong></span>
+                  </label>
+                </div>
+                <span className="settings-hint">
+                  {settings.svgPasteMode === 'svg'
+                    ? t('settings.svgModeSvgHint')
+                    : settings.svgPasteMode === 'text'
+                    ? t('settings.svgModeTextHint')
+                    : t('settings.svgModePngHint')}
+                </span>
+              </div>
             </div>
           )}
 

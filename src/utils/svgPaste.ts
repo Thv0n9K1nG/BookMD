@@ -31,6 +31,27 @@ export function isRawSvgString(text: string): boolean {
 }
 
 /**
+ * Encodes UTF-8 SVG XML safely into a base64 Data URI (`data:image/svg+xml;base64,...`).
+ * Using a Data URI instead of a Blob URL prevents Chromium/WebView2 canvas tainting when
+ * rasterizing SVGs that contain `<foreignObject>` HTML/CSS diagrams.
+ */
+export function encodeSvgDataUri(svgXml: string): string {
+  let binary = '';
+  if (typeof TextEncoder !== 'undefined') {
+    const bytes = new TextEncoder().encode(svgXml);
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+  } else {
+    const utf8Encoded = encodeURIComponent(svgXml).replace(/%([0-9A-F]{2})/g, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16))
+    );
+    binary = utf8Encoded;
+  }
+  return `data:image/svg+xml;base64,${btoa(binary)}`;
+}
+
+/**
  * Decode a data:image/svg+xml;... URI into raw SVG XML string.
  */
 export function decodeSvgDataUri(dataUri: string): string {
@@ -41,7 +62,15 @@ export function decodeSvgDataUri(dataUri: string): string {
 
   if (meta.includes(';base64')) {
     try {
-      return atob(data);
+      const bin = atob(data);
+      if (typeof TextDecoder !== 'undefined') {
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        return new TextDecoder('utf-8').decode(bytes);
+      }
+      return bin;
     } catch {
       return '';
     }
@@ -206,38 +235,39 @@ export async function extractSvgFromHtml(html: string): Promise<string | null> {
 export async function extractSvgFromClipboard(
   clipboardData: DataTransfer
 ): Promise<string | null> {
-  // 1. Check clipboard files/items
+  // Snapshot synchronous clipboard fields BEFORE any async awaits, since browsers clear
+  // DataTransfer payloads once the synchronous paste event turn completes.
+  const html = clipboardData.getData('text/html');
+  const plain = clipboardData.getData('text/plain');
+  const svgFiles: File[] = [];
+
   const items = clipboardData.items;
   if (items && items.length > 0) {
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
       if (item.type === 'image/svg+xml' || item.type.includes('svg')) {
         const file = item.getAsFile();
-        if (file) {
-          try {
-            const text = await file.text();
-            if (isRawSvgString(text)) {
-              return text;
-            }
-          } catch {}
-        }
-      }
-      if (item.kind === 'file') {
+        if (file) svgFiles.push(file);
+      } else if (item.kind === 'file') {
         const file = item.getAsFile();
         if (file && file.name.toLowerCase().endsWith('.svg')) {
-          try {
-            const text = await file.text();
-            if (isRawSvgString(text)) {
-              return text;
-            }
-          } catch {}
+          svgFiles.push(file);
         }
       }
     }
   }
 
+  // 1. Check snapshotted SVG files
+  for (const file of svgFiles) {
+    try {
+      const text = await file.text();
+      if (isRawSvgString(text)) {
+        return text;
+      }
+    } catch {}
+  }
+
   // 2. Check HTML format (e.g. TryHackMe "Copy image" or inline SVGs)
-  const html = clipboardData.getData('text/html');
   if (html) {
     const extracted = await extractSvgFromHtml(html);
     if (extracted) {
@@ -246,7 +276,6 @@ export async function extractSvgFromClipboard(
   }
 
   // 3. Check plain text
-  const plain = clipboardData.getData('text/plain');
   if (plain && isRawSvgString(plain)) {
     return plain.trim();
   }
@@ -377,54 +406,123 @@ export function computeSvgRenderDimensions(
   };
 }
 
+function stripExternalStylesheetLinks(svgXml: string): string {
+  return svgXml.replace(/<link\b[^>]*\bhref=["'](?:https?:)?\/\/[^"']*["'][^>]*\/?>(?:\s*<\/link>)?/gi, '');
+}
+
 /**
- * Convert an SVG XML string into a high-DPI crisp PNG Data URL (data:image/png;base64,...)
- * using HTML5 Canvas with alpha transparency and proper viewBox vector scaling.
+ * Prepares a raw SVG XML string to be saved directly as a standalone `.svg` asset,
+ * preserving its original XML structure while ensuring `xmlns` and computing logical dimensions.
  */
-export async function convertSvgXmlToPngBase64(
-  svgXml: string
-): Promise<{ base64: string; naturalWidth: number; naturalHeight: number }> {
-  // 1. Parse and sanitize SVG XML
+export function prepareSvgFilePayload(svgXml: string): {
+  dataUri: string;
+  displayWidth: number;
+  displayHeight: number;
+} {
+  const openTagMatch = svgXml.match(/<svg\b([^>]*)>/i);
+  if (!openTagMatch || !/<\/svg>/i.test(svgXml)) {
+    throw new Error('No valid <svg> element found in XML content');
+  }
+
+  // Parse only the root <svg> element attributes so embedded <foreignObject><link> tags never trigger DOM requests
   const parser = new DOMParser();
-  const doc = parser.parseFromString(svgXml, 'image/svg+xml');
+  const rootStubDoc = parser.parseFromString(`<svg ${openTagMatch[1].replace(/\/\s*$/, '')}></svg>`, 'image/svg+xml');
+  const svgEl = rootStubDoc.querySelector('svg');
+  if (!svgEl) {
+    throw new Error('No valid <svg> element found in XML content');
+  }
+
+  const hasXmlns = /\bxmlns\s*=/i.test(openTagMatch[1]);
+  const finalSvgXml = hasXmlns
+    ? svgXml.trim()
+    : svgXml.trim().replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+
+  const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
+  const { displayWidth, displayHeight } = computeSvgRenderDimensions(svgEl, dpr);
+
+  return {
+    dataUri: encodeSvgDataUri(finalSvgXml),
+    displayWidth,
+    displayHeight,
+  };
+}
+
+/**
+ * Sanitizes an SVG XML document for crisp HiDPI Canvas rasterization, stripping external
+ * network stylesheet links inside `<foreignObject>` and scaling dimensions via `viewBox`.
+ */
+export function sanitizeSvgForRasterization(svgXml: string): {
+  sanitizedSvgXml: string;
+  displayWidth: number;
+  displayHeight: number;
+  rasterWidth: number;
+  rasterHeight: number;
+} {
+  const preCleaned = stripExternalStylesheetLinks(svgXml);
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(preCleaned, 'image/svg+xml');
   const svgEl = doc.querySelector('svg');
   if (!svgEl) {
     throw new Error('No valid <svg> element found in XML content');
   }
 
-  // Ensure xmlns is present
   if (!svgEl.getAttribute('xmlns')) {
     svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   }
 
-  // 2. Compute logical and HiDPI raster dimensions
-  const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
-  const { displayWidth, displayHeight, rasterWidth, rasterHeight } = computeSvgRenderDimensions(svgEl, dpr);
+  const links = Array.from(svgEl.querySelectorAll('link'));
+  for (const link of links) {
+    const href = (link.getAttribute('href') || '').trim().toLowerCase();
+    if (href.startsWith('http://') || href.startsWith('https://') || href.startsWith('//')) {
+      link.remove();
+    }
+  }
 
-  // Ensure viewBox is defined before upscaling width/height so vectors scale cleanly rather than adding blank margin
+  const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
+  const { displayWidth, displayHeight, rasterWidth, rasterHeight } = computeSvgRenderDimensions(
+    svgEl,
+    dpr
+  );
+
+  // Ensure viewBox is defined before upscaling width/height so vectors scale cleanly
   if (!svgEl.getAttribute('viewBox')) {
     const rawW = parseSvgLengthToPx(svgEl.getAttribute('width')) || displayWidth;
     const rawH = parseSvgLengthToPx(svgEl.getAttribute('height')) || displayHeight;
     svgEl.setAttribute('viewBox', `0 0 ${rawW} ${rawH}`);
   }
 
-  // Clear inline style width/height overrides if present so explicit attributes control vector rasterization
   if ('style' in svgEl && (svgEl as SVGSVGElement).style) {
     (svgEl as SVGSVGElement).style.removeProperty('width');
     (svgEl as SVGSVGElement).style.removeProperty('height');
   }
 
-  // Set high-resolution width & height attributes on the SVG element for sharp vector rasterization
   svgEl.setAttribute('width', String(rasterWidth));
   svgEl.setAttribute('height', String(rasterHeight));
 
   const serializer = new XMLSerializer();
-  const cleanSvgXml = serializer.serializeToString(svgEl);
+  return {
+    sanitizedSvgXml: serializer.serializeToString(svgEl),
+    displayWidth,
+    displayHeight,
+    rasterWidth,
+    rasterHeight,
+  };
+}
 
-  // 3. Render SVG onto HiDPI Canvas
+/**
+ * Convert an SVG XML string into a high-DPI crisp PNG Data URL (data:image/png;base64,...)
+ * using HTML5 Canvas with alpha transparency and a Data URI image source to avoid
+ * Chromium/WebView2 canvas tainting on `<foreignObject>` SVGs.
+ */
+export async function convertSvgXmlToPngBase64(
+  svgXml: string
+): Promise<{ base64: string; naturalWidth: number; naturalHeight: number }> {
+  const { sanitizedSvgXml, displayWidth, displayHeight, rasterWidth, rasterHeight } =
+    sanitizeSvgForRasterization(svgXml);
+
+  const svgDataUri = encodeSvgDataUri(sanitizedSvgXml);
+
   return new Promise((resolve, reject) => {
-    const blob = new Blob([cleanSvgXml], { type: 'image/svg+xml;charset=utf-8' });
-    const blobUrl = URL.createObjectURL(blob);
     const img = new Image();
 
     img.onload = () => {
@@ -434,7 +532,6 @@ export async function convertSvgXmlToPngBase64(
         canvas.height = rasterHeight;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          URL.revokeObjectURL(blobUrl);
           return reject(new Error('Canvas 2D context not available'));
         }
 
@@ -444,7 +541,6 @@ export async function convertSvgXmlToPngBase64(
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-        URL.revokeObjectURL(blobUrl);
         const base64 = canvas.toDataURL('image/png');
         resolve({
           base64,
@@ -452,16 +548,14 @@ export async function convertSvgXmlToPngBase64(
           naturalHeight: displayHeight,
         });
       } catch (e) {
-        URL.revokeObjectURL(blobUrl);
         reject(e);
       }
     };
 
     img.onerror = (e) => {
-      URL.revokeObjectURL(blobUrl);
       reject(new Error(`Failed to load SVG into Image element: ${e}`));
     };
 
-    img.src = blobUrl;
+    img.src = svgDataUri;
   });
 }

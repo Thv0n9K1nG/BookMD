@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-30
+
+### Fixed & Added
+- **Fixed `Tainted canvases may not be exported` Error on `<foreignObject>` SVGs (`src/utils/svgPaste.ts`)**:
+  - Replaced `URL.createObjectURL(blob)` with UTF-8 safe `data:image/svg+xml;base64,...` Data URIs (`encodeSvgDataUri`, `TextEncoder`/`TextDecoder`) when rasterizing SVGs to PNG, resolving Chromium/WebView2 canvas tainting on modern HTML-in-SVG diagrams (`<foreignObject>`, emojis, CSS Grid/Flexbox).
+  - Added `sanitizeSvgForRasterization()` to strip external `<link href="http...">` stylesheet references ignored inside SVG `<img>` isolation while preserving HiDPI `viewBox` upscaling, and snapshotted synchronous clipboard fields upfront in `extractSvgFromClipboard()`.
+- **Configurable 3-Mode SVG Paste Handling in Settings (`src/types/index.ts`, `src/components/Settings/SettingsModal.tsx`, `src/components/Editor/Editor.tsx`, `src-tauri/src/image.rs`, `src/i18n/*`, `src/App.tsx`)**:
+  - Added **SVG Paste Handling (`svgPasteMode`: `'png' | 'svg' | 'text'`)** under **Settings > Image Handling** (persisted across restarts and applied immediately with bilingual VI/EN localization):
+    1. **Convert to `.png` (Default)**: High-DPI rasterized PNG saved via standard naming rules.
+    2. **Save `.svg` file & insert link**: Added `image/svg+xml` MIME decoding support in Rust (`decode_image_data` in `src-tauri/src/image.rs`) and `prepareSvgFilePayload()` so SVGs save cleanly with `.svg` extensions, auto-numbered filenames, and image reference links.
+    3. **Keep raw `<svg>` text (No conversion)**: Pastes raw `<svg>...</svg>` XML verbatim when present in plain text, and fetches/extracts raw `<svg>` XML verbatim when copying SVG images from web pages.
+- **Automated Tests (`test/svgPaste.test.ts`, `src-tauri/src/image.rs`)**:
+  - Added unit tests for UTF-8 SVG Data URI round-tripping with emojis, `<foreignObject>` HiDPI sanitization, `.svg` asset payload/disk saving + reading, and synchronous clipboard snapshotting.
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed & Improved
