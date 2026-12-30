@@ -60,29 +60,41 @@ h1, h2, h3, h4, h5, h6 {{ color: #16213e; margin-top: 1.5em; }}
 h1 {{ font-size: 2em; border-bottom: 2px solid #e2e8f0; padding-bottom: 0.3em; }}
 h2 {{ font-size: 1.5em; border-bottom: 1px solid #e2e8f0; padding-bottom: 0.2em; }}
 code {{
-    background: #f1f5f9;
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1;
     padding: 0.2em 0.4em;
     border-radius: 3px;
     font-size: 0.9em;
-    font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+    font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
 }}
 pre {{
-    background: #1e293b;
-    color: #e2e8f0;
-    padding: 16px;
-    border-radius: 8px;
+    background: #f8fafc !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1;
+    border-left: 3pt solid #4f46e5;
+    padding: 12px 14px;
+    border-radius: 6px;
+    line-height: 1.55;
+    tab-size: 4;
+    font-variant-ligatures: none;
     white-space: pre-wrap !important;
-    word-break: break-all !important;
-    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    overflow-wrap: anywhere !important;
     overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
 }}
 pre code {{
-    background: none;
-    color: inherit;
+    background: transparent !important;
+    color: #0f172a !important;
+    border: none;
     padding: 0;
     white-space: pre-wrap !important;
-    word-break: break-all !important;
-    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    overflow-wrap: anywhere !important;
 }}
 .code-block-wrapper {{
     margin: 1em 0;

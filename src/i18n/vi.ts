@@ -552,6 +552,8 @@ export const vi: TranslationSchema = {
     title: 'Xuất tài liệu ra PDF (A4)',
     subtitle: 'Tùy chỉnh Header, Footer và định dạng trang trước khi in / lưu PDF',
     activeFileLabel: 'Tài liệu:',
+    fileNameLabel: 'Tên file PDF (đồng thời là tiêu đề khi mở PDF):',
+    fileNamePlaceholder: 'Nhập tên file PDF...',
     enableHeader: 'Hiển thị Header (Đầu trang)',
     enableFooter: 'Hiển thị Footer (Chân trang)',
     leftLabel: 'Trái',

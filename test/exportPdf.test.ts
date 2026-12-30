@@ -1,10 +1,14 @@
-import { describe, it, expect } from 'vitest';
+// @vitest-environment happy-dom
+import { describe, it, expect, vi } from 'vitest';
 import {
   DEFAULT_PDF_EXPORT_CONFIG,
+  extractDefaultPdfTitle,
   formatPdfTemplatePreview,
   templateToCssContent,
   buildPagedHeaderFooterCss,
   generatePrintHtml,
+  printHtmlViaIframe,
+  sanitizePdfFileName,
 } from '../src/utils/exportPdf';
 
 describe('PDF Export Header & Footer Utilities', () => {
@@ -118,7 +122,7 @@ describe('PDF Export Header & Footer Utilities', () => {
   it('embeds generated @page rules cleanly inside generatePrintHtml output', async () => {
     const html = await generatePrintHtml(
       'Guide <v1>',
-      '# Hello World\n\nSome content.',
+      '# Hello World\n\n```ts\nconst x = 1;\n```\n\nSome content.',
       'docs/guide.md',
       'C:/Projects/BookMD',
       {
@@ -127,14 +131,84 @@ describe('PDF Export Header & Footer Utilities', () => {
         headerLeft: '{title}',
         enableFooter: true,
         footerRight: 'Page {page} of {pages}',
-      }
+      },
+      'Hello World'
     );
 
-    expect(html).toContain('<title>Guide &lt;v1&gt;</title>');
+    expect(html).toContain('<title>Hello World</title>');
     expect(html).toContain('@top-left');
     expect(html).toContain('"Guide <v1>"');
     expect(html).toContain('@bottom-right');
     expect(html).toContain('"Page " counter(page) " of " counter(pages)');
     expect(html).toContain('Hello World');
+    expect(html).toContain('background: #f8fafc !important;');
+    expect(html).toContain('color: #0f172a !important;');
+    expect(html).toContain('-webkit-print-color-adjust: exact !important;');
+    expect(html).toContain('word-break: normal !important;');
+  });
+
+  it('extracts default PDF title from first line / H1 and falls back cleanly', () => {
+    expect(
+      extractDefaultPdfTitle(
+        '# Hệ thống Cảnh báo Sớm Sinh viên Có Nguy cơ Rớt môn\n\nNội dung...',
+        'README.md'
+      )
+    ).toBe('Hệ thống Cảnh báo Sớm Sinh viên Có Nguy cơ Rớt môn');
+
+    expect(
+      extractDefaultPdfTitle(
+        '---\nauthor: Team\n---\n\n## **Báo cáo** `Lab 1`: SQL Injection?\n\nText',
+        'lab1.md'
+      )
+    ).toBe('Báo cáo Lab 1 - SQL Injection');
+
+    expect(extractDefaultPdfTitle('\n\n   \n', 'Meeting_Notes.md')).toBe('Meeting_Notes');
+    expect(sanitizePdfFileName('  Report: Q4/2026.pdf  ')).toBe('Report - Q4 - 2026');
+  });
+
+  it('temporarily updates parent document.title during iframe print and restores after afterprint', async () => {
+    document.title = 'BookMD - Technical Markdown Workspace';
+
+    vi.useFakeTimers();
+    const printSpy = vi.fn();
+    const afterPrintListeners = new Set<() => void>();
+    const fakeWin: any = {
+      document: { open: vi.fn(), write: vi.fn(), close: vi.fn() },
+      focus: vi.fn(),
+      print: printSpy,
+      addEventListener: vi.fn((ev: string, fn: () => void) => {
+        if (ev === 'afterprint') afterPrintListeners.add(fn);
+      }),
+      removeEventListener: vi.fn((ev: string, fn: () => void) => {
+        if (ev === 'afterprint') afterPrintListeners.delete(fn);
+      }),
+      onload: null as null | (() => void),
+    };
+    const fakeIframe = document.createElement('div') as any;
+    Object.defineProperty(fakeIframe, 'contentWindow', { value: fakeWin, configurable: true });
+    const origCreateElement = document.createElement.bind(document);
+    const createSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: string, ...rest: any[]) => {
+      if (tagName.toLowerCase() === 'iframe') return fakeIframe;
+      return origCreateElement(tagName, ...rest);
+    });
+
+    try {
+      const promise = printHtmlViaIframe(
+        '<html><head><title>Custom PDF</title></head><body>Hi</body></html>',
+        'Custom PDF: v1.pdf'
+      );
+
+      vi.advanceTimersByTime(650);
+      await promise;
+
+      expect(printSpy).toHaveBeenCalledTimes(1);
+      expect(document.title).toBe('Custom PDF - v1');
+
+      window.dispatchEvent(new Event('afterprint'));
+      expect(document.title).toBe('BookMD - Technical Markdown Workspace');
+    } finally {
+      createSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

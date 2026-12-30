@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-30
+
+### Improved & Added
+- **Crisp, Publication-Grade PDF Codeblocks (`src/utils/exportPdf.ts`, `src/styles/index.css`, `src-tauri/src/export.rs`)**:
+  - Replaced dark `#0f172a` code block backgrounds paired with near-white `#f8fafc` text (which appeared faint or invisible in Chromium/WebView2 when "Background graphics" was unchecked) with a high-contrast light `#f8fafc` surface, razor-sharp `#0f172a` ink, `0.75pt solid #cbd5e1` border, `3pt solid #4f46e5` left accent border, `tab-size: 4`, disabled ligatures (`font-variant-ligatures: none`), and `-webkit-print-color-adjust: exact` / `print-color-adjust: exact`.
+  - Replaced `word-break: break-all` with `word-break: normal; overflow-wrap: anywhere` so normal identifiers and commands wrap cleanly at token boundaries instead of splitting mid-word, and sharpened inline `<code>`, blockquotes, and tables for A4 print clarity.
+- **PDF Document Title Metadata Matches Exported File Name (`src/utils/exportPdf.ts`, `src/App.tsx`)**:
+  - Updated `printHtmlViaIframe()` to temporarily synchronize parent `document.title` (and `<title>` in the print iframe) to the sanitized exported PDF file name until `afterprint`, ensuring PDF viewers display the exported file name rather than `"BookMD - Technical Markdown Workspace"`.
+- **Editable Default PDF File Name from First Line / Heading 1 (`src/components/Export/ExportPdfModal.tsx`, `src/utils/exportPdf.ts`, `src/i18n/*`)**:
+  - Added `extractDefaultPdfTitle()` and `sanitizePdfFileName()` to derive the default PDF filename from the first meaningful Markdown line (stripping `# ` headings, optional YAML frontmatter, and inline Markdown markers, falling back to the `.md` basename).
+  - Added an editable PDF file name input inside `ExportPdfModal` whose text is automatically focused and selected (`select()`) on open so users can immediately overwrite or press Enter to export, with bilingual VI/EN localization.
+- **Automated Tests (`test/exportPdf.test.ts`)**:
+  - Added unit tests covering crisp codeblock print CSS rules, `extractDefaultPdfTitle` / `sanitizePdfFileName`, and `document.title` swap/restore across `printHtmlViaIframe`.
+
 ## [0.3.3] - 2026-12-15
 
 ### Fixed

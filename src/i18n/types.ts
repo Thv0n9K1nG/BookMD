@@ -485,6 +485,8 @@ export interface TranslationSchema {
     title: string;
     subtitle: string;
     activeFileLabel: string;
+    fileNameLabel: string;
+    fileNamePlaceholder: string;
     enableHeader: string;
     enableFooter: string;
     leftLabel: string;

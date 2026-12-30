@@ -552,6 +552,8 @@ export const en: TranslationSchema = {
     title: 'Export Document to PDF (A4)',
     subtitle: 'Customize optional page Header & Footer before printing or saving as PDF',
     activeFileLabel: 'Document:',
+    fileNameLabel: 'PDF file name (also used as PDF document title):',
+    fileNamePlaceholder: 'Enter PDF file name...',
     enableHeader: 'Enable Header (Top of page)',
     enableFooter: 'Enable Footer (Bottom of page)',
     leftLabel: 'Left',

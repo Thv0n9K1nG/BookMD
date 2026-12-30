@@ -2622,19 +2622,35 @@ body {
   .code-block-wrapper,
   .code-block-wrapper pre {
     white-space: pre-wrap !important;
-    word-break: break-all !important;
-    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    overflow-wrap: anywhere !important;
     overflow: visible !important;
     overflow-x: visible !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
 
+  .preview-pane pre,
+  .code-block-wrapper pre {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    border-left: 3pt solid #4f46e5 !important;
+    padding: 10pt 12pt !important;
+    border-radius: 5pt !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .preview-pane pre code,
   .code-block-wrapper pre code {
+    background: transparent !important;
+    color: #0f172a !important;
+    border: none !important;
     white-space: pre-wrap !important;
-    word-break: break-all !important;
-    overflow-wrap: break-word !important;
+    word-break: normal !important;
+    overflow-wrap: anywhere !important;
+    font-variant-ligatures: none !important;
   }
 
   .code-copy-btn,

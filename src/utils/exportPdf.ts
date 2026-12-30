@@ -52,6 +52,85 @@ function sanitizeCssColor(color: string | undefined): string {
 }
 
 /**
+ * Sanitizes a user-provided or extracted string into a clean PDF document title / filename stem.
+ */
+export function sanitizePdfFileName(rawName: string): string {
+  if (!rawName) return '';
+  const cleaned = rawName
+    .trim()
+    .replace(/\.pdf$/i, '')
+    .replace(/\s*[:/\\|]+\s*/g, ' - ')
+    .replace(/[<>"?*\x00-\x1f]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+
+  if (cleaned.length <= 120) return cleaned;
+  const sliced = cleaned.slice(0, 120);
+  const lastSpace = sliced.lastIndexOf(' ');
+  return (lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced).replace(/^[.\s-]+|[.\s-]+$/g, '');
+}
+
+/**
+ * Extracts a default PDF file name from the first meaningful line of the Markdown document
+ * (typically the H1 heading), falling back to the Markdown file name when empty.
+ */
+export function extractDefaultPdfTitle(markdownContent: string, fallbackFileName: string): string {
+  const normalizedFallback =
+    sanitizePdfFileName((fallbackFileName || '').replace(/\.(md|markdown|txt)$/i, '')) || 'Document';
+
+  if (!markdownContent || !markdownContent.trim()) {
+    return normalizedFallback;
+  }
+
+  const lines = markdownContent.replace(/^\uFEFF/, '').split(/\r?\n/);
+  let idx = 0;
+
+  // Skip leading blank lines before checking optional YAML frontmatter
+  while (idx < lines.length && !lines[idx].trim()) {
+    idx++;
+  }
+  if (idx < lines.length && lines[idx].trim() === '---') {
+    let closeIdx = idx + 1;
+    while (closeIdx < lines.length && lines[closeIdx].trim() !== '---' && lines[closeIdx].trim() !== '...') {
+      closeIdx++;
+    }
+    if (closeIdx < lines.length) {
+      idx = closeIdx + 1;
+    }
+  }
+
+  let candidate = '';
+  for (; idx < lines.length; idx++) {
+    const trimmed = lines[idx].trim();
+    if (!trimmed) continue;
+    if (/^<!--[\s\S]*-->$/.test(trimmed)) continue;
+    if (/^(?:[-*_]){3,}$/.test(trimmed)) continue;
+    candidate = trimmed;
+    break;
+  }
+
+  if (!candidate) {
+    return normalizedFallback;
+  }
+
+  // Strip Markdown heading/list/blockquote prefixes and inline formatting syntax
+  const plainText = candidate
+    .replace(/^\s{0,3}#{1,6}\s+/, '')
+    .replace(/\s+#+\s*$/, '')
+    .replace(/^\s*(?:>\s*)+/, '')
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/~~(.*?)~~/g, '$1')
+    .trim();
+
+  return sanitizePdfFileName(plainText) || normalizedFallback;
+}
+
+/**
  * Formats a header/footer template string for preview display (substituting {page} and {pages} placeholders too).
  */
 export function formatPdfTemplatePreview(
@@ -174,7 +253,8 @@ export async function generatePrintHtml(
   markdownContent: string,
   docRelativePath: string,
   workspacePath?: string,
-  pdfConfig?: PdfExportConfig
+  pdfConfig?: PdfExportConfig,
+  pdfDocumentTitle?: string
 ): Promise<string> {
   const md = new MarkdownIt({
     html: true,
@@ -247,6 +327,8 @@ export async function generatePrintHtml(
     ? workspacePath.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || ''
     : '';
   const todayStr = new Date().toLocaleDateString();
+  const effectivePdfTitle =
+    sanitizePdfFileName(pdfDocumentTitle || '') || title || docRelativePath || 'Document';
   const pageRuleCss = buildPagedHeaderFooterCss(pdfConfig, {
     title: title || docRelativePath,
     date: todayStr,
@@ -257,7 +339,7 @@ export async function generatePrintHtml(
 <html lang="vi">
 <head>
   <meta charset="utf-8">
-  <title>${escapeHtmlText(title)}</title>
+  <title>${escapeHtmlText(effectivePdfTitle)}</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" crossorigin="anonymous">
   <style>
     ${pageRuleCss}
@@ -307,38 +389,53 @@ export async function generatePrintHtml(
       text-decoration: underline;
     }
     code {
-      font-family: 'JetBrains Mono', 'Consolas', 'Courier New', monospace;
-      font-size: 0.9em;
-      background: #f1f5f9;
-      color: #4338ca;
-      padding: 2px 5px;
-      border-radius: 4px;
-      border: 1px solid #e2e8f0;
+      font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+      font-size: 0.88em;
+      font-weight: 500;
+      background: #f1f5f9 !important;
+      color: #0f172a !important;
+      padding: 1.5pt 4pt;
+      border-radius: 3pt;
+      border: 0.5pt solid #cbd5e1;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
     pre {
-      background: #0f172a !important;
-      color: #f8fafc !important;
-      padding: 12pt 14pt;
-      border-radius: 6px;
+      background: #f8fafc !important;
+      color: #0f172a !important;
+      border: 0.75pt solid #cbd5e1 !important;
+      border-left: 3pt solid #4f46e5 !important;
+      padding: 10pt 12pt !important;
+      border-radius: 5pt !important;
+      font-family: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace !important;
+      font-size: 9pt !important;
+      line-height: 1.55 !important;
+      tab-size: 4 !important;
+      font-variant-ligatures: none !important;
+      font-feature-settings: "liga" 0, "calt" 0 !important;
       overflow: visible !important;
       overflow-x: visible !important;
       white-space: pre-wrap !important;
-      word-break: break-all !important;
-      overflow-wrap: break-word !important;
+      word-break: normal !important;
+      overflow-wrap: anywhere !important;
       page-break-inside: avoid;
       break-inside: avoid;
       margin: 12pt 0;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
     pre code {
-      background: none !important;
-      color: inherit !important;
+      background: transparent !important;
+      color: #0f172a !important;
       border: none !important;
       padding: 0 !important;
-      font-size: 9.5pt;
-      line-height: 1.5;
+      font-family: inherit !important;
+      font-size: 9pt !important;
+      font-weight: 400 !important;
+      line-height: 1.55 !important;
       white-space: pre-wrap !important;
-      word-break: break-all !important;
-      overflow-wrap: break-word !important;
+      word-break: normal !important;
+      overflow-wrap: anywhere !important;
     }
     .code-block-wrapper {
       margin: 12pt 0;
@@ -357,9 +454,11 @@ export async function generatePrintHtml(
       margin: 12pt 0;
       padding: 6pt 14pt;
       background: #f8fafc;
-      color: #475569;
+      color: #334155;
       page-break-inside: avoid;
       break-inside: avoid;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
     blockquote > p {
       margin: 0;
@@ -391,9 +490,13 @@ export async function generatePrintHtml(
       background: #f1f5f9;
       font-weight: 600;
       color: #0f172a;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
     tr:nth-child(even) td {
       background: #f8fafc;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
     img {
       max-width: 100%;
@@ -477,13 +580,17 @@ export async function generatePrintHtml(
 
 /**
  * Loads the HTML content into an isolated invisible iframe and triggers native print.
- * This ensures ONLY the document content is printed (zero BookMD UI elements).
+ * Synchronizes parent `document.title` for the duration of print so Chromium/WebView2 embeds
+ * the chosen PDF file name into PDF metadata and default Save-as-PDF filename instead of the app shell title.
  */
-export function printHtmlViaIframe(fullHtml: string): Promise<boolean> {
+export function printHtmlViaIframe(fullHtml: string, pdfTitle?: string): Promise<boolean> {
   return new Promise((resolve) => {
     // Remove any leftover print iframes first
     const existing = document.querySelectorAll('.bookmd-print-iframe');
     existing.forEach((node) => node.remove());
+
+    const originalDocTitle = document.title;
+    const cleanPdfTitle = pdfTitle ? sanitizePdfFileName(pdfTitle) : '';
 
     const iframe = document.createElement('iframe');
     iframe.className = 'bookmd-print-iframe';
@@ -497,10 +604,33 @@ export function printHtmlViaIframe(fullHtml: string): Promise<boolean> {
     document.body.appendChild(iframe);
 
     let printed = false;
+    let finalized = false;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     let onloadTimer: ReturnType<typeof setTimeout> | null = null;
+    let postPrintSafetyTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const cleanup = () => {
+    const finalize = () => {
+      if (finalized) return;
+      finalized = true;
+      if (postPrintSafetyTimer) {
+        clearTimeout(postPrintSafetyTimer);
+        postPrintSafetyTimer = null;
+      }
+      window.removeEventListener('afterprint', finalize);
+      try {
+        iframe.contentWindow?.removeEventListener('afterprint', finalize);
+      } catch {
+        // Ignore cross-frame access errors after tear-down
+      }
+      if (document.title !== originalDocTitle) {
+        document.title = originalDocTitle;
+      }
+      if (iframe.parentNode) {
+        document.body.removeChild(iframe);
+      }
+    };
+
+    const schedulePostPrintCleanup = () => {
       if (fallbackTimer) {
         clearTimeout(fallbackTimer);
         fallbackTimer = null;
@@ -509,11 +639,9 @@ export function printHtmlViaIframe(fullHtml: string): Promise<boolean> {
         clearTimeout(onloadTimer);
         onloadTimer = null;
       }
-      setTimeout(() => {
-        if (iframe.parentNode) {
-          document.body.removeChild(iframe);
-        }
-      }, 1500);
+      // Keep custom document.title active until Chromium finishes printing (afterprint),
+      // with a delayed fallback if the WebView omits the event.
+      postPrintSafetyTimer = setTimeout(finalize, 15000);
     };
 
     const doPrint = () => {
@@ -529,21 +657,27 @@ export function printHtmlViaIframe(fullHtml: string): Promise<boolean> {
         onloadTimer = null;
       }
 
+      if (cleanPdfTitle) {
+        document.title = cleanPdfTitle;
+      }
+
       try {
+        window.addEventListener('afterprint', finalize);
+        iframe.contentWindow?.addEventListener('afterprint', finalize);
         iframe.contentWindow?.focus();
         iframe.contentWindow?.print();
         resolve(true);
+        schedulePostPrintCleanup();
       } catch (err) {
         console.error('Print dialog error:', err);
+        finalize();
         resolve(false);
-      } finally {
-        cleanup();
       }
     };
 
     const doc = iframe.contentWindow?.document;
     if (!doc) {
-      cleanup();
+      finalize();
       resolve(false);
       return;
     }

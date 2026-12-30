@@ -57,8 +57,10 @@ import { ExportPdfModal } from './components/Export/ExportPdfModal';
 import { CloseIcon, FolderOpenIcon } from './components/common/Icons';
 import {
   DEFAULT_PDF_EXPORT_CONFIG,
+  extractDefaultPdfTitle,
   generatePrintHtml,
   printHtmlViaIframe,
+  sanitizePdfFileName,
 } from './utils/exportPdf';
 import {
   getKeybinding,
@@ -1038,15 +1040,19 @@ export const App: React.FC = () => {
     setIsExportPdfOpen(true);
   }, [addToast, t]);
 
-  // Execute PDF Print/Export with customized header & footer
+  // Execute PDF Print/Export with customized header, footer, and PDF title/filename
   const handleExecuteExportPdf = useCallback(
-    async (pdfConfig: import('./types').PdfExportConfig) => {
+    async (pdfConfig: import('./types').PdfExportConfig, pdfFileName?: string) => {
       if (isExportingPdfRef.current) return;
       const currentTab = tabsRef.current.find((t) => t.relativePath === activePathRef.current);
       if (!currentTab) {
         addToast(t('toasts.pdfNeedMarkdown'), 'info');
         return;
       }
+
+      const effectivePdfTitle =
+        sanitizePdfFileName(pdfFileName || '') ||
+        extractDefaultPdfTitle(currentTab.content, currentTab.name);
 
       setSettings((prev) => ({ ...prev, pdfConfig }));
       isExportingPdfRef.current = true;
@@ -1059,11 +1065,12 @@ export const App: React.FC = () => {
           currentTab.content,
           currentTab.relativePath,
           workspace?.path,
-          pdfConfig
+          pdfConfig,
+          effectivePdfTitle
         );
 
         setIsExportPdfOpen(false);
-        const success = await printHtmlViaIframe(fullHtml);
+        const success = await printHtmlViaIframe(fullHtml, effectivePdfTitle);
         if (success) {
           addToast(t('toasts.pdfPrintReady'), 'success');
         } else {
@@ -1674,6 +1681,7 @@ export const App: React.FC = () => {
       <ExportPdfModal
         isOpen={isExportPdfOpen}
         docName={activeTab?.name || ''}
+        docContent={activeTab?.content || ''}
         workspaceName={workspace?.name}
         config={settings.pdfConfig || DEFAULT_PDF_EXPORT_CONFIG}
         isExporting={isExportingPdf}

@@ -3,18 +3,21 @@ import { PdfExportConfig } from '../../types';
 import { CloseIcon, PdfIcon, RotateCcwIcon } from '../common/Icons';
 import {
   DEFAULT_PDF_EXPORT_CONFIG,
+  extractDefaultPdfTitle,
   formatPdfTemplatePreview,
+  sanitizePdfFileName,
 } from '../../utils/exportPdf';
 import { useTranslation } from '../../i18n';
 
 interface ExportPdfModalProps {
   isOpen: boolean;
   docName: string;
+  docContent: string;
   workspaceName?: string;
   config: PdfExportConfig;
   isExporting?: boolean;
   onClose: () => void;
-  onExport: (config: PdfExportConfig) => Promise<void> | void;
+  onExport: (config: PdfExportConfig, pdfFileName: string) => Promise<void> | void;
   onChangeConfig?: (config: PdfExportConfig) => void;
 }
 
@@ -31,6 +34,7 @@ const COLOR_SWATCHES = ['#64748b', '#334155', '#0f172a', '#4f46e5', '#0284c7'];
 export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
   isOpen,
   docName,
+  docContent,
   workspaceName,
   config,
   isExporting = false,
@@ -40,14 +44,36 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<PdfExportConfig>(config);
+  const [pdfFileName, setPdfFileName] = useState<string>('');
+  const wasOpenRef = useRef(false);
   const lastFocusedFieldRef = useRef<TemplateFieldKey>('headerLeft');
   const inputRefs = useRef<Partial<Record<TemplateFieldKey, HTMLInputElement | null>>>({});
+  const fileNameInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setDraft({ ...DEFAULT_PDF_EXPORT_CONFIG, ...config });
-    }
-  }, [isOpen, config]);
+    const justOpened = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!justOpened) return;
+
+    setDraft({ ...DEFAULT_PDF_EXPORT_CONFIG, ...config });
+    const defaultTitle = extractDefaultPdfTitle(docContent, docName);
+    setPdfFileName(defaultTitle);
+
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const rafId = requestAnimationFrame(() => {
+      timerId = setTimeout(() => {
+        if (fileNameInputRef.current) {
+          fileNameInputRef.current.focus();
+          fileNameInputRef.current.select();
+        }
+      }, 10);
+    });
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -95,6 +121,13 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
     const fresh = { ...DEFAULT_PDF_EXPORT_CONFIG };
     setDraft(fresh);
     onChangeConfig?.(fresh);
+  };
+
+  const handleSubmitExport = () => {
+    if (isExporting) return;
+    const effectiveName =
+      sanitizePdfFileName(pdfFileName) || extractDefaultPdfTitle(docContent, docName);
+    onExport(draft, effectiveName);
   };
 
   const previewVars = {
@@ -228,6 +261,48 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
           <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
             <span style={{ color: 'var(--text-tertiary)' }}>{t('pdfExport.activeFileLabel')} </span>
             <strong style={{ color: 'var(--text-primary)' }}>{docName}</strong>
+          </div>
+
+          {/* Editable PDF file name (auto-populated from first line & pre-selected for quick editing) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+            <label
+              htmlFor="bookmd-pdf-filename-input"
+              style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-heading)' }}
+            >
+              {t('pdfExport.fileNameLabel')}
+            </label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <input
+                id="bookmd-pdf-filename-input"
+                ref={fileNameInputRef}
+                type="text"
+                className="settings-input"
+                style={{ flex: 1, fontSize: '13px', padding: '7px 10px' }}
+                value={pdfFileName}
+                placeholder={t('pdfExport.fileNamePlaceholder')}
+                onChange={(e) => setPdfFileName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isExporting) {
+                    e.preventDefault();
+                    handleSubmitExport();
+                  }
+                }}
+              />
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--text-secondary)',
+                  background: 'var(--bg-secondary)',
+                  border: '1px solid var(--border-primary)',
+                  borderRadius: '6px',
+                  padding: '6px 9px',
+                  userSelect: 'none',
+                }}
+              >
+                .pdf
+              </span>
+            </div>
           </div>
 
           {/* Placeholder quick-insert bar */}
@@ -531,7 +606,7 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => onExport(draft)}
+              onClick={handleSubmitExport}
               disabled={isExporting}
               style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
             >

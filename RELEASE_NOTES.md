@@ -1,3 +1,23 @@
+# Release Notes — BookMD v0.4.0
+
+**BookMD v0.4.0** upgrades **PDF Export** with razor-sharp, high-contrast codeblocks modeled after GitHub/Typora/Notion PDF output, proper PDF document title metadata, and an auto-selected default PDF filename derived from your document's first line.
+
+---
+
+## 🎯 Key Improvements
+
+### 1. Crisp, High-Contrast Codeblocks in Exported PDFs
+- **No More Faint / Washed-Out Codeblocks**: Switched PDF `<pre>` codeblocks from white-on-dark (which became unreadable light text whenever WebView2 "Background graphics" was disabled) to a clean light `#f8fafc` surface with dark `#0f172a` monospace ink, `0.75pt solid #cbd5e1` border + `3pt` indigo accent stripe, `print-color-adjust: exact`, crisp inline `<code>` pills, and `tab-size: 4` without ligatures.
+- **Clean Word Wrapping**: Replaced aggressive `word-break: break-all` with `word-break: normal; overflow-wrap: anywhere` so identifiers and commands stay intact instead of breaking mid-word.
+
+### 2. PDF Viewer Title Matches Your Exported File Name
+- **Proper PDF Title Metadata**: Exporting to PDF temporarily syncs `document.title` and the print iframe `<title>` until `afterprint` completes, so PDF viewers show your chosen document/file name instead of `"BookMD - Technical Markdown Workspace"`.
+
+### 3. Smart Default PDF File Name (Pre-Selected for Instant Editing)
+- **First-Line / Heading 1 Auto-Fill**: Opening **Export PDF** automatically extracts the first meaningful line (typically `# Header 1`, falling back to the Markdown file name), sanitizes filename characters, and focuses + highlights the entire name in the modal so you can type a custom name right away or press Enter to export.
+
+---
+
 # Release Notes — BookMD v0.3.3
 
 **BookMD v0.3.3** eliminates the intermittent bug where switching to **Preview** (`Split ↔ Preview` or `Editor → Preview`) jumped the rendered view back to the top of the file while the cursor was elsewhere—and stayed stuck at the top upon returning to **Split**.
